@@ -1,5 +1,5 @@
 import papers from './theses.json';
-import { candidatePapers, authorCards, paperList, relatedPapers, paperYear } from './thesis-directory.js';
+import { matchDirectory, authorCards, paperList, relatedPapers, paperYear } from './thesis-directory.js';
 /**
  * GOODLAB — 人員管理模組
  * Phase 4：從 script.js 抽出人員管理相關邏輯。
@@ -98,21 +98,18 @@ export const membersModule = {
         const isAdmin = this.currentRole === 'Admin';
         
         const section = this.directorySection || 'active';
-        const matches = new Map(this.data.members.map(m => [m,candidatePapers(m,this.data.members,papers)]));
+        const { matches, archive } = matchDirectory(this.data.members, papers);
         const filtered = this.data.members.filter(m => [
             m.Name_Ch, memberEnglishName(m), m.Student_ID, m.Department,
             ...(Array.isArray(m.Previous_Student_IDs) ? m.Previous_Student_IDs : []),
             ...matches.get(m).flatMap(p => [p.title,p.dept,paperYear(p),p.degree,p.graduated])
         ].filter(Boolean).join(' ').toLowerCase().includes(term)).sort(compareMembersForDirectory);
-        const represented = new Set(this.data.members.filter(m => m.Status === 'Alumni')
-            .flatMap(m => matches.get(m).filter(p=>p.graduated).map(p=>p.id)));
-        const archive = papers.filter(p => !represented.has(p.id));
         const menu = `<div class="roster-tabs">${[['active','在學成員'],['alumni','歷屆成員'],['joint','共同指導']].map(([id,label]) =>
             `<button type="button" aria-pressed="${!term && section===id}" onclick="app.directorySection='${id}';document.getElementById('search-member').value='';app.renderMembers()">${label}</button>`).join('')}</div>`;
-        const directory = [{key:'active',label:'在學成員'},{key:'alumni',label:'已畢業／離校名冊'}].map(group => {
+        const directory = [{key:'active',label:'在學成員'},{key:'alumni',label:'歷屆成員'}].map(group => {
             if (!term && group.key !== section) return '';
             const members = filtered.filter(m => (m.Status === 'Alumni') === (group.key === 'alumni'));
-            if (!members.length) return '';
+            if (!members.length && group.key === 'active') return '';
 
             const cards = members.map(member => {
                 const isAlumni = member.Status === 'Alumni';
@@ -153,16 +150,17 @@ export const membersModule = {
                     </button>
                     ${relatedPapers(member,this.data.members,papers)}
                 </article>`;
-            }).join('');
+            });
+            if (group.key === 'alumni') return authorCards(archive, term, false, cards);
 
             return `<section class="member-directory-group" aria-labelledby="member-group-${group.key}">
                 <div class="member-directory-heading">
                     <h3 id="member-group-${group.key}">${group.label}<span>${members.length} 人</span></h3>
                 </div>
-                <div class="member-directory-grid">${cards}</div>
+                <div class="member-directory-grid">${cards.join('')}</div>
             </section>`;
         }).join('');
-        const results = directory + (term || section === 'alumni' ? authorCards(archive,term) : '')
+        const results = directory
             + (term || section === 'joint' ? authorCards(archive,term,true) : '');
         container.innerHTML = menu + (results || '<div class="empty-state">查無符合的成員或論文</div>');
     },
