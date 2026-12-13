@@ -1,0 +1,67 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {candidatePapers,paperList,authorCards} from '../src/thesis-directory.js';
+const data = JSON.parse(readFileSync(new URL('../src/theses.json',import.meta.url)));
+test('bibliography has unique records and sourced authors',()=>{
+    assert.equal(new Set(data.map(p=>p.id)).size,135);
+    assert.equal(data.length,135);
+    assert.equal(data.filter(p=>p.author).length,135);
+    data.forEach(p=>{
+        assert.match(p.id,/^(?:alma)?\d+$/);
+        if (p.alma) assert.match(p.alma,/^991[0-9]{11}4786$/);
+        else if (p.source !== 'TDR') assert.match(p.handle,/^[a-z0-9]+$/i);
+    });
+});
+test('ambiguous names never get suggestions',()=>{
+    const m = {Name_Ch:'陳奕廷',Degree:'Master'};
+    assert.deepEqual(candidatePapers(m,[m],data),[]);
+    const a = {Name_Ch:'施雨葳',Degree:'Master'};
+    assert.deepEqual(candidatePapers(a,[a,a],data),[]);
+    assert.equal(candidatePapers(a,[a],data)[0].id,'84534');
+});
+test('year, author and degree filters combine',()=>{
+    const html = paperList(data,'陳奕廷','博士','110');
+    assert.match(html,/84379/);
+    assert.doesNotMatch(html,/98686/);
+});
+
+test('early publications link to SLIM',()=>{
+    assert.match(authorCards(data,'羊振中'),/2000 出版/);
+    assert.match(authorCards(data,'羊振中'),/alma991017412109704786/);
+});
+test('2026 graduates link directly to the matching TDR record',()=>{
+    for (const [author,id] of [['郭雅薰','103832'],['蔡世勇','103710']]) {
+        const card = authorCards(data,author);
+        assert.match(card,/2026 年畢業/);
+        assert.ok(card.includes('123456789/'+id));
+        const row = paperList(data,author,'碩士','114');
+        assert.equal(row.split('123456789/'+id).length,3);
+        assert.doesNotMatch(row,/undefined/);
+    }
+});
+
+test('directory groups only reviewed pairs and separates co-advised records',()=>{
+    const count = html => html.split('<article').length - 1;
+    assert.equal(count(authorCards(data,'')),127);
+    assert.equal(count(authorCards(data,'',true)),5);
+    for (const name of ['呂濬洋','李偉愷','張景翔']) {
+        const html = authorCards(data,name);
+        assert.equal(count(html),1);
+        assert.match(html,/博士/);
+        assert.match(html,/碩士/);
+    }
+    for (const name of ['陳奕廷','陳介偉']) assert.equal(count(authorCards(data,name)),2);
+    assert.equal(authorCards(data,'黃思翰'),'');
+});
+
+test('distinguish the two Chen graduates and retain the tentative Lu label',()=>{
+    const cards = authorCards(data,'陳奕廷').split('<article').slice(1);
+    assert.equal(cards.length,2);
+    for (const [id,degree,year] of [['84379','博士',110],['98686','碩士',113]]) {
+        const card = cards.find(c=>c.includes('123456789/'+id));
+        assert.ok(card.includes('同名不同人') && card.includes(degree+' · '+year+' 學年度'));
+    }
+    for (const author of ['李偉愷','張景翔']) assert.match(authorCards(data,author),/碩博合列<\/small>/);
+    assert.match(authorCards(data,'呂濬洋'),/碩博合列 · 推定/);
+});

@@ -35,7 +35,9 @@ const fixtures = {
     bulletins: [{ _id: 'meeting', kind: 'meeting', title: '本學期 Meeting', schedule: '每週三 14:00–16:00', location: '討論室', published: true },
         { _id: 'notice-1', kind: 'announcement', title: '共用設備使用提醒', content: '使用完畢請清潔桌面，若設備異常請聯絡負責人。', published: true, priority: 'normal' }],
     routines: [{ _id: 'routine-1', name: '確認下週 Meeting 資料', next_due: shiftDutyDateKey(week, 6), category: '例行工作', interval_value: 1, interval_unit: 'month', visible_to_users: true }],
-    accounting: [{ Txn_ID: 'A001', Type: 'Income', Amount: 12000, Payer: 'Fund', Fund_Source: 'Bank', Date: week, Description: '期初餘額' }],
+    accounting: [{ Txn_ID: 'A001', Type: 'Income', Amount: 12000, Payer: 'Fund', Fund_Source: 'Bank', Date: week, Description: '期初餘額' },
+        { Txn_ID:'A002', Type:'Lab', Amount:-1280, Payer:'preview-a', Date:week, Description:'真空幫浦耗材' },
+        { Txn_ID:'A003', Type:'School', Amount:-780, Payer:'preview-b', Date:'2024-01-29T16:00:00.000Z', Description:'訊號線與轉接頭' }],
     logs: [
         { Log_ID: 'L001', Instrument_ID: 'I001', Problem_Desc: '示範：量測讀值不穩定，已暫停使用', Solution: '等待廠商檢查訊號線', Owner_ID: 'preview-a', Status: 'Open', Urgency: 3, Date_Reported: week },
         { Log_ID: 'L002', Instrument_ID: '區域環境', Problem_Desc: '示範：需請廠商確認量測區新增獨立電路的配置，預計安裝在純水設備旁。施工前請先與設備負責人確認動線及停機時間。', Solution: '', Owner_ID: 'preview-admin-a', Status: 'Open', Urgency: 2, Date_Reported: shiftDutyDateKey(week, -2), Updated_At: week },

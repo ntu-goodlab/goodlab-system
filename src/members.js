@@ -1,3 +1,5 @@
+import papers from './theses.json';
+import { candidatePapers, authorCards, paperList, relatedPapers, paperYear } from './thesis-directory.js';
 /**
  * GOODLAB — 人員管理模組
  * Phase 4：從 script.js 抽出人員管理相關邏輯。
@@ -12,7 +14,7 @@ import {
     normalizeStudentId,
     validateMemberIdMigration
 } from './member-id-migration.js';
-import { MEMBER_GROUPS, memberGroupKey, compareMembersForDirectory } from './member-directory.js';
+import { compareMembersForDirectory } from './member-directory.js';
 import { saveMemberAccess, unbindMemberAccess, syncMemberAdminRegistry } from './member-access-routing.js';
 
 function escapeHtml(value) {
@@ -69,34 +71,47 @@ export const membersModule = {
     memberIdMigrationPlan: null,
 
     // === 人員列表渲染 ===
+    showPapers: function(open) {
+        this.paperView = open;
+        document.getElementById('people-tools').classList.toggle('hidden', open);
+        document.getElementById('paper-tools').classList.toggle('hidden', !open);
+        document.getElementById('directory-people').setAttribute('aria-pressed', String(!open));
+        document.getElementById('directory-papers').setAttribute('aria-pressed', String(open));
+        const years = document.getElementById('paper-year');
+        if (years.options.length === 1) {
+            for (const [y,label] of new Map(papers.map(p => [p.year ?? p.published,paperYear(p)]))) years.add(new Option(label,y));
+        }
+        this.renderMembers();
+        if (open) document.getElementById('directory-papers').scrollIntoView({block:'start'});
+    },
+
     renderMembers: function() {
         const container = document.getElementById('member-list');
         if (!container) return;
+        if (this.paperView) {
+            container.innerHTML = paperList(papers, document.getElementById('paper-search').value.trim().toLowerCase(),
+                document.getElementById('paper-degree').value, document.getElementById('paper-year').value);
+            return;
+        }
         const searchEl = document.getElementById('search-member');
         const term = searchEl ? searchEl.value.trim().toLowerCase() : '';
         const isAdmin = this.currentRole === 'Admin';
         
-        const filtered = this.data.members
-            .filter(member => {
-                const previousIds = Array.isArray(member.Previous_Student_IDs) ? member.Previous_Student_IDs : [];
-                const searchable = [
-                    member.Name_Ch,
-                    memberEnglishName(member),
-                    member.Student_ID,
-                    member.Department,
-                    ...previousIds
-                ].filter(Boolean).join(' ').toLowerCase();
-                return searchable.includes(term);
-            })
-            .sort(compareMembersForDirectory);
-
-        if (!filtered.length) {
-            container.innerHTML = '<div class="empty-state"><i class="ph ph-users" aria-hidden="true"></i>查無符合的人員</div>';
-            return;
-        }
-
-        container.innerHTML = MEMBER_GROUPS.map(group => {
-            const members = filtered.filter(member => memberGroupKey(member) === group.key);
+        const section = this.directorySection || 'active';
+        const matches = new Map(this.data.members.map(m => [m,candidatePapers(m,this.data.members,papers)]));
+        const filtered = this.data.members.filter(m => [
+            m.Name_Ch, memberEnglishName(m), m.Student_ID, m.Department,
+            ...(Array.isArray(m.Previous_Student_IDs) ? m.Previous_Student_IDs : []),
+            ...matches.get(m).flatMap(p => [p.title,p.dept,paperYear(p),p.degree,p.graduated])
+        ].filter(Boolean).join(' ').toLowerCase().includes(term)).sort(compareMembersForDirectory);
+        const represented = new Set(this.data.members.filter(m => m.Status === 'Alumni')
+            .flatMap(m => matches.get(m).filter(p=>p.graduated).map(p=>p.id)));
+        const archive = papers.filter(p => !represented.has(p.id));
+        const menu = `<div class="roster-tabs">${[['active','在學成員'],['alumni','歷屆成員'],['joint','共同指導']].map(([id,label]) =>
+            `<button type="button" aria-pressed="${!term && section===id}" onclick="app.directorySection='${id}';document.getElementById('search-member').value='';app.renderMembers()">${label}</button>`).join('')}</div>`;
+        const directory = [{key:'active',label:'在學成員'},{key:'alumni',label:'已畢業／離校名冊'}].map(group => {
+            if (!term && group.key !== section) return '';
+            const members = filtered.filter(m => (m.Status === 'Alumni') === (group.key === 'alumni'));
             if (!members.length) return '';
 
             const cards = members.map(member => {
@@ -112,14 +127,14 @@ export const membersModule = {
                     : '';
                 const degreeLabel = memberDegreeLabel(member);
                 const cardLabel = `${member.Name_Ch || member.Student_ID}，${degreeLabel}，${grade}`;
-                const showDegreeBadge = group.key === 'alumni' || group.key === 'other';
+                const degreeClass = isAlumni ? 'is-alumni' : member.Degree === 'PhD' ? 'is-phd' : 'is-master';
 
-                return `<article class="member-directory-card ${group.className}">
+                return `<article class="member-directory-card ${degreeClass}">
                     <button type="button" class="member-directory-card-button"
                         ${isAdmin ? `onclick="app.openMemberModal('${escapeHtml(member.Student_ID)}')"` : 'disabled'}
                         aria-label="${escapeHtml(cardLabel)}${isAdmin ? '，點擊編輯' : ''}">
                         <span class="member-card-topline">
-                            ${showDegreeBadge ? `<span class="member-degree-badge ${group.className}">${escapeHtml(degreeLabel)}</span>` : ''}
+                            <span class="member-degree-badge ${degreeClass}">${escapeHtml(degreeLabel)}</span>
                             <span class="member-card-status ${isAlumni ? 'is-alumni' : 'is-active'}">
                                 <i class="ph ${isAlumni ? 'ph-graduation-cap' : 'ph-student'}" aria-hidden="true"></i>${escapeHtml(grade)}
                             </span>
@@ -136,6 +151,7 @@ export const membersModule = {
                         ${previousIds.length ? `<span class="member-card-previous">曾用學號：${previousIds.map(escapeHtml).join('、')}</span>` : ''}
                         ${isAdmin ? '<span class="member-card-edit"><i class="ph ph-pencil-simple" aria-hidden="true"></i>編輯</span>' : ''}
                     </button>
+                    ${relatedPapers(member,this.data.members,papers)}
                 </article>`;
             }).join('');
 
@@ -146,6 +162,9 @@ export const membersModule = {
                 <div class="member-directory-grid">${cards}</div>
             </section>`;
         }).join('');
+        const results = directory + (term || section === 'alumni' ? authorCards(archive,term) : '')
+            + (term || section === 'joint' ? authorCards(archive,term,true) : '');
+        container.innerHTML = menu + (results || '<div class="empty-state">查無符合的成員或論文</div>');
     },
 
     // === 人員狀態切換 UI ===
@@ -177,6 +196,7 @@ export const membersModule = {
         
         inputs.forEach(el => el.value = '');
         document.querySelectorAll('#member-id-migration input[type="checkbox"]').forEach(el => { el.checked = false; });
+        document.querySelector('#member-modal .paper-candidate')?.remove();
         this._setMemberIdMigrationMode(false, false);
 
         if (id) {
@@ -188,6 +208,7 @@ export const membersModule = {
                 this.showNotification('找不到該成員資料，請重新整理頁面。', 'error');
                 return;
             }
+            document.querySelector('#member-modal .member-form-grid').insertAdjacentHTML('afterbegin', relatedPapers(m,this.data.members,papers));
             inputs.forEach(el => {
                 if (el.closest('#member-id-migration')) return;
                 if(el.id && m[el.id] !== undefined) { 

@@ -1,4 +1,5 @@
-import { weeklyData } from './week-summary.js';
+import { billDetail, logDetail, renderWeekGroups } from './week-detail.js';
+import { day, weeklyData } from './week-summary.js';
 /**
  * GOODLAB — 總覽與公告模組
  *
@@ -274,11 +275,10 @@ export const dashboardModule = {
         const assigned = member(duty?.assigned_to || (!this.previousWeek ? live.assignedTo : ''));
         const ordered = DUTY_SUPPLY_ITEMS.filter(i => duty?.supplies?.[i.id] === 'ordered').map(i => i.name);
         const pending = w.pending.reduce((sum, x) => sum + Math.abs(Number(x.Amount) || 0), 0);
-        const log = x => [x.Log_ID, [this.data.instruments.find(i => i.Instrument_ID === x.Instrument_ID)?.Name || x.Instrument_ID,
-            x.Problem_Desc, x.Solution, x.Status === 'Closed' ? '已結案' : '未結案', x.Date_Reported, x.Date_Resolved].filter(Boolean).join(' · ')];
-        const bill = x => [x.Txn_ID, [x.Description, formatMoney(x.Amount), x.Payer === 'Fund' ? '公積金' : member(x.Payer), x.Date,
-            x.Payback_Date && '還款 ' + x.Payback_Date].filter(Boolean).join(' · ')];
-        const task = x => [x._id, [x.name, x.next_due].join(' · ')];
+        const log = x => logDetail(x, this.data.instruments.find(i => i.Instrument_ID === x.Instrument_ID)?.Name, w.start, w.last);
+        const bill = x => billDetail(x, member(x.Payer), formatMoney(x.Amount));
+        const repayment = x => billDetail(x, member(x.Payer), formatMoney(Math.abs(x.Amount)), true);
+        const task = x => ({id:x._id, title:x.name, meta:day(x.next_due)});
         const cards = {
             duty: { title:'值日生', sources:['members','duty_records'], icon:'broom',
                 main: duty ? assigned : '尚無紀錄',
@@ -291,10 +291,10 @@ export const dashboardModule = {
                 groups: { '新增回報': w.created.map(log), '舊案更新': w.updated.map(log), '目前未結案': w.open.map(log) } },
             accounting: { title:'公積金', sources:['accounting','members'], icon:'wallet',
                 main: formatMoney(this.getAccountingSummary().totalBalance), sub: `新增 ${w.entries.length} · 還款 ${w.repayments.length} · 待還 ${formatMoney(pending)}`,
-                groups: { '新增帳目': w.entries.map(bill), '期間還款': w.repayments.map(bill), '目前待還': w.pending.map(bill) } },
+                groups: { '新增帳目': w.entries.map(bill), '期間還款': w.repayments.map(repayment), '目前待還': w.pending.map(bill) } },
             routine: { title:'行事', sources:['routines'], icon:'calendar-dots',
                 main: `完成 ${w.done.length} · 逾期 ${w.overdue.length}`, sub: `${w.reference} 起七天內 ${w.soon.length} 件`,
-                groups: { '期間完成': w.done.map(r => [r._id, r.name + ' · ' + (r.last_done || r.completed_at)]), '逾期': w.overdue.map(task), '七天內到期': w.soon.map(task) } }
+                groups: { '期間完成': w.done.map(r => ({id:r._id, title:r.name, meta:day(r.last_done || r.completed_at)})), '逾期': w.overdue.map(task), '七天內到期': w.soon.map(task) } }
         };
         for (const c of Object.values(cards)) {
             const states = c.sources.map(k => this.realtimeLoadState[k]);
@@ -324,11 +324,14 @@ export const dashboardModule = {
         const dialog = document.createElement('dialog');
         dialog.id = 'week-detail';
         dialog.setAttribute('aria-labelledby', 'week-heading');
-        dialog.innerHTML = `<header><h3 id="week-heading">${c.title}</h3><button class="btn btn-secondary" autofocus>關閉</button></header>
-            <small>${period}</small><p>${escapeHtml(c.main)}　${escapeHtml(c.sub)}</p>
-            ${Object.entries(c.groups).map(([label, rows]) => `<h4>${label}（${rows.length}）</h4>${rows.map(([id,text]) =>
-                id ? `<button data-item="${escapeHtml(id)}">${escapeHtml(text)} ›</button>` : `<p>${escapeHtml(text)}</p>`).join('')}`).join('')}
-            <button class="btn btn-primary" data-page>前往${key === 'duty' && this.previousWeek ? '執行紀錄' : c.title}</button>`;
+        const accounting = key === 'accounting' && c.sub;
+        const headline = accounting ? '目前餘額 ' + c.main : c.main;
+        const destination = key === 'duty' && this.previousWeek ? '執行紀錄' : c.title;
+        dialog.innerHTML = `<header><div><h3 id="week-heading">${c.title}</h3><small>${escapeHtml(period)}</small></div>
+            <button class="btn btn-secondary" autofocus>關閉</button></header>
+            <div class="wd-body"><div class="wd-overview"><strong>${escapeHtml(headline)}</strong><small>${escapeHtml(c.sub)}</small></div>
+            ${renderWeekGroups(c.groups)}</div>
+            <footer><button class="btn btn-secondary" data-page>前往${destination} <i class="ph ph-arrow-right" aria-hidden="true"></i></button></footer>`;
         dialog.onclick = event => {
             const button = event.target.closest('button');
             if (!button) return;
@@ -445,9 +448,12 @@ export const dashboardModule = {
         const isAdmin = this.currentRole === 'Admin';
         const dutyData = this._getOverviewDutyData();
         const tasks = this._getOverviewTasks(dutyData);
+        const updates = `<button type="button" class="release-note" onclick="app.switchTab('members');app.showPapers(true)">
+            <i class="ph ph-megaphone-simple" aria-hidden="true"></i><span>介面更新 · 成員頁新增 135 篇歷屆論文</span><i class="ph ph-caret-right" aria-hidden="true"></i></button>`;
 
         if (isAdmin) {
             container.innerHTML = `
+                ${updates}
                 ${this._renderOperationsOverview()}
                 ${this.realtimeLoadState.bulletins === 'loaded' ? this._renderBulletins(true) :
                     (this.realtimeLoadState.bulletins === 'error' ? '公告讀取失敗' : '公告載入中…')}`;
@@ -456,6 +462,7 @@ export const dashboardModule = {
         }
 
         container.innerHTML = `
+            ${updates}
             ${this._renderOverviewTasks(tasks)}
             ${dutyData.isCurrentUser && !dutyData.submitted ? '' : this._renderStatusStrip(dutyData, false)}
             ${this._renderBulletins(false)}

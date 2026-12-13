@@ -79,8 +79,17 @@
                 </section>
 
                 <section id="page-members" class="page-section">
-                    <div class="action-bar">
-                        <div class="filters"><input type="text" id="search-member" aria-label="搜尋成員姓名或學號" placeholder="搜尋姓名、學號..." oninput="app.renderMembers()" style="width:100%;"></div>
+                    <div class="week-tabs directory-tabs">
+                        <button id="directory-people" aria-pressed="true" onclick="app.showPapers(false)">成員名冊</button>
+                        <button id="directory-papers" aria-pressed="false" onclick="app.showPapers(true)">歷屆論文</button>
+                    </div>
+                    <div id="paper-tools" class="hidden">
+                        <input type="search" id="paper-search" placeholder="搜尋作者、題名或系所" aria-label="搜尋作者、題名或系所" oninput="app.renderMembers()">
+                        <select id="paper-year" aria-label="學年度" onchange="app.renderMembers()"><option value="">全部學年度</option></select>
+                        <select id="paper-degree" aria-label="學位" onchange="app.renderMembers()"><option value="">全部學位</option><option>碩士</option><option>博士</option></select>
+                    </div>
+                    <div class="action-bar" id="people-tools">
+                        <div class="filters"><input type="text" id="search-member" aria-label="搜尋所有成員、學號或論文" placeholder="搜尋所有成員、學號或論文" oninput="app.renderMembers()" style="width:100%;"></div>
                         <button onclick="app.openMemberModal()" class="btn btn-primary admin-only">新增成員</button>
                     </div>
                     <div id="member-list" class="member-directory" aria-live="polite"></div>

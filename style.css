@@ -233,7 +233,7 @@ tr:hover td { background: #f8fafc; }
 /* 表單與輸入框 */
 .form-group { margin-bottom: 16px; }
 .form-group label { display: block; margin-bottom: 6px; font-weight: 600; color: var(--text-main); font-size: 0.9rem; }
-input[type="text"], input[type="email"], input[type="number"], input[type="date"], input[type="url"], select, textarea {
+#paper-search, input[type="text"], input[type="email"], input[type="number"], input[type="date"], input[type="url"], select, textarea {
     width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--border-color); border-radius: var(--radius-md); font-size: 1rem; font-family: inherit; transition: border-color 0.2s, box-shadow 0.2s;
 }
 input:focus, select:focus, textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16); }
@@ -2029,11 +2029,45 @@ button.employment-span-value:hover { background: rgba(255, 255, 255, .4); }
 .week-card span i:last-child {margin-left:auto}
 .week-card strong {font-size:clamp(1rem,1.45vw,1.35rem);line-height:1.4}
 .weekly small,#week-detail small,.asset-missing,.account-mobile {color:var(--color-ink-muted);line-height:1.6}
-#week-detail {margin:auto;width:min(92vw,620px);max-height:85dvh;border:none;border-radius:16px;padding:22px;color:var(--color-ink);overscroll-behavior:contain}
-#week-detail::backdrop {background:#13273966}
-#week-detail h4,#week-detail [data-page] {margin-top:20px}
-#week-detail p,#week-detail [data-item] {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;padding:8px 0}
-#week-detail [data-item] {width:100%;border-bottom:1px solid var(--color-border);color:var(--primary)}
+#week-detail {margin:auto;width:min(94vw,660px);max-height:88dvh;border:none;border-radius:16px;padding:0;color:var(--color-ink);overflow:hidden;box-shadow:0 16px 64px #102b4030}
+#week-detail[open] {display:flex;flex-direction:column}
+#week-detail::backdrop {background:#102b4066}
+#week-detail header,#week-detail footer {margin:0;padding:16px 24px;flex:none}
+#week-detail header {border-bottom:1px solid var(--color-border);flex-wrap:nowrap}
+#week-detail footer {border-top:1px solid var(--color-border);display:flex;justify-content:flex-end;padding-block:10px}
+#week-detail .btn {white-space:nowrap}
+.wd-body {overflow-y:auto;overscroll-behavior:contain;min-height:0;padding:18px 24px 22px}
+.wd-overview {display:flex;align-items:baseline;gap:4px 14px;flex-wrap:wrap;justify-content:space-between;font-variant-numeric:tabular-nums}
+.wd-overview strong {font-size:1.1rem}
+.wd-group {margin-top:18px}
+.wd-group h4,.wd-group summary {display:flex;align-items:center;gap:8px;font-size:.9rem;line-height:1.4;font-weight:650;background:#f1f5f8;padding:9px 12px;border-radius:7px}
+.wd-group summary {cursor:pointer;list-style:none;min-height:46px}
+.wd-group summary::-webkit-details-marker {display:none}
+.wd-group summary i {margin-left:auto;font-size:1.1rem}
+.wd-group[open] summary i {transform:rotate(180deg)}
+.wd-group h4 span,.wd-group summary span {color:var(--color-ink-muted);font-weight:500}
+.wd-row {display:grid;grid-template-columns:minmax(0,1fr) auto 14px;gap:5px 10px;align-items:baseline;width:100%;padding:13px 10px;line-height:1.55;overflow-wrap:anywhere}
+#week-detail .wd-row + .wd-row {border-top:1px solid var(--color-border)}
+#week-detail button.wd-row:hover {background:var(--color-surface-subtle)}
+#week-detail button.wd-row:focus-visible {outline-offset:-3px}
+.wd-title {font-weight:650;white-space:pre-line}
+.wd-amount {font-variant-numeric:tabular-nums;white-space:nowrap}
+.wd-state {border-radius:5px;background:#fff5e3;color:#954608;font-size:.78rem;white-space:nowrap;padding:2px 7px}
+.wd-state.resolved {color:#17644f;background:#e6f5ef}
+.wd-row > i {grid-column:3;grid-row:1;color:var(--color-ink-muted);align-self:center}
+.wd-problem,.wd-solution,.wd-meta {grid-column:1/-1;white-space:pre-line;font-size:.93rem}
+.wd-meta,.wd-solution,.wd-empty {color:var(--color-ink-muted)}
+.wd-meta {display:flex;flex-wrap:wrap;gap:2px 14px;font-size:.81rem;font-variant-numeric:tabular-nums;text-wrap:pretty}
+.wd-solution b {font-weight:600;margin-right:8px;color:var(--primary)}
+.wd-empty {font-size:.9rem;margin-top:14px}
+@media(max-width:580px) {
+    #week-detail header,#week-detail footer,.wd-body {padding-inline:14px}
+    #week-detail header {padding-block:12px}
+    #week-detail footer .btn {width:100%;justify-content:center}
+    .wd-row {padding:12px 4px;column-gap:6px}
+    .wd-overview {flex-direction:column}
+    .wd-group {margin-top:14px}
+}
 .asset-jump {display:block;padding:6px 0;overflow-wrap:anywhere;white-space:normal;text-decoration:underline;text-underline-offset:3px}
 .asset-jump:disabled {color:var(--color-ink-muted);text-decoration:none;cursor:default}
 .asset-missing {display:block;font-size:.8rem}
@@ -2135,3 +2169,53 @@ button.employment-span-value:hover { background: rgba(255, 255, 255, .4); }
 @keyframes dialog-in {from {opacity:0;transform:translateY(6px) scale(.99)} to {opacity:1;transform:none}}
 @keyframes backdrop-in {from {opacity:0} to {opacity:1}}
 @keyframes indicator-in {from {transform:scaleX(.25)} to {transform:scaleX(1)}}
+
+.directory-tabs {margin-bottom:14px;width:fit-content}
+#paper-tools:not(.hidden) {display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+#paper-tools input {flex:1 1 230px;min-width:0}
+#paper-tools select {flex:1 0 110px;width:auto;max-width:180px}
+.papers,.paper-candidate {background:white;overflow-wrap:anywhere}
+.papers {border:1px solid var(--color-border);border-radius:12px;min-width:0}
+.paper-intro,.paper-row {padding:16px 20px}
+.paper-row,.paper-candidate {border-top:1px solid var(--color-border)}
+.paper-row {display:grid;grid-template-columns:140px minmax(0,1fr);gap:6px;font-size:.94rem;line-height:1.55}
+.paper-row b {margin-right:6px}
+.papers small,.paper-candidate small {display:block;color:var(--color-ink-muted);margin-top:4px;line-height:1.6}
+.papers a,.paper-candidate a {color:#106483;text-decoration:none}
+.paper-title {font-weight:600}
+.papers a:hover,.paper-candidate a:hover {text-decoration:underline}
+.paper-candidate {padding:10px 14px 14px;font-size:.9rem}
+.release-note {display:flex;align-items:center;gap:8px;border:0;background:transparent;color:#125e71;padding:5px 0 10px;cursor:pointer;text-align:left;font:inherit;font-size:.85rem;min-height:40px}
+.release-note:hover span {text-decoration:underline}
+@media (prefers-reduced-motion:no-preference) {
+    .release-note span {animation:release-in .55s ease-out both}
+    @keyframes release-in {from {opacity:0;transform:translateX(12px)}}
+}
+@media (max-width:600px) {
+    .paper-row {grid-template-columns:minmax(0,1fr)}
+    .paper-row>div:first-child {font-size:.81rem;color:var(--color-ink-muted)}
+    .paper-intro,.paper-row {padding:14px}
+    #paper-tools input {flex-basis:100%}
+    #paper-tools select {max-width:none}
+}
+#directory-papers {scroll-margin-top:100px}
+
+.author-card {display:grid;align-content:start;gap:6px;padding:16px;overflow-wrap:anywhere}
+.author-card>div {display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px}
+.author-card small {color:var(--color-ink-muted)}
+.author-card a {color:#106483;text-decoration:none;line-height:1.55;font-size:.93rem}
+.author-card small a {font-size:.8rem}
+.author-card a:hover {text-decoration:underline}
+.member-form-grid .paper-candidate {grid-column:1/-1}
+
+.roster-tabs {display:flex;gap:20px;border-bottom:1px solid var(--color-border)}
+.roster-tabs button {background:none;border:0;border-bottom:2px solid transparent;padding:10px 2px;font:inherit;font-size:.94rem;color:var(--color-ink-muted);cursor:pointer}
+.roster-tabs button[aria-pressed=true],.roster-tabs button:hover {color:var(--primary);border-color:currentColor}
+.thesis-line {display:grid;gap:5px;min-width:0}
+.thesis-line + .thesis-line {border-top:1px solid var(--color-border);padding-top:10px;margin-top:6px}
+.author-card>div.thesis-line {display:grid;justify-content:stretch}
+.author-card strong {font-size:1.06rem}
+.author-card .thesis-line small {line-height:1.6}
+#member-list .member-directory-grid {grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))}
+#member-list .member-directory-group {min-width:0}
+@media(max-width:390px){.roster-tabs {gap:12px}}
