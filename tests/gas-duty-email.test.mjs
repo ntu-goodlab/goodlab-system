@@ -105,3 +105,47 @@ test('不含停用 detergent 的耗材清單足夠時，完成信不會誤報未
     assert.match(html, /本週無需叫貨/);
     assert.doesNotMatch(html, /待叫貨|未確認/);
 });
+
+test('代做只限該週，缺週回到原輪值，當週明確指派優先', () => {
+    const gas = createGasContext();
+    const roster = ['A','B'].map(Student_ID => ({Student_ID, Degree:'Master', Role:'User', Status:'Active'}));
+    const past = {_id:'2026-11-30',scheduled_to:'A',assigned_to:'B'};
+    const current = {_id:'2026-12-14',scheduled_to:'A',assigned_to:'C'};
+    assert.equal(gas.resolveDutyRecordForWeek_([past],current._id,roster).assigned_to,'A');
+    assert.equal(gas.resolveDutyRecordForWeek_([past,current],current._id,roster).assigned_to,'C');
+    assert.equal(gas.resolveDutyRecordForWeek_([past],current._id,roster.slice(1)).assigned_to,'B');
+});
+
+test('只寄給核准的帳號，撤權或身分異動即排除', () => {
+    const gas = createGasContext();
+    const m = {Student_ID:'a',Google_UID:'u',Status:'Active',Role:'Admin',Google_Email:'a@example.org'};
+    const entry = {_id:'u',role:'Admin',student_id:'a',email:m.Google_Email};
+    assert.equal(gas.approvedRecipients_([m],[entry])[0].Email,m.Google_Email);
+    for (const entries of [[],[{...entry,role:'User'}],[{...entry,email:'b@example.org'}]]) {
+        assert.equal(gas.approvedRecipients_([m],entries).length,0);
+    }
+});
+
+import { weeklyData } from '../src/week-summary.js';
+test('台北週一凌晨新舊案分類和週報一致，排除未來日期', () => {
+    const gas = createGasContext();
+    const now = '2026-12-13T16:30:00Z';
+    const logs = [{Date_Reported:now,Updated_At:now},{Date_Reported:'2026-12-13',Updated_At:now},{Date_Reported:'2026-12-15'}];
+    const w = weeklyData({logs},false,now);
+    assert.equal(w.start,'2026-12-14');
+    assert.deepEqual(w.created,[logs[0]]);
+    assert.deepEqual(w.updated,[logs[1]]);
+    assert.equal(weeklyData({logs},true,now).created.length,1);
+    assert.equal(gas.reportDate_(now),w.start);
+    assert.match(gas.buildLogsSummary_(logs,[],w.start,'2026-12-15'),/舊案更新：<strong>1/);
+});
+
+test('週報呈現原排、實際代做、完成行事及對應週次入口', () => {
+    const gas = createGasContext();
+    const monday = '2026-12-14';
+    const week = '2026-12-07';
+    const record = {_id:week, scheduled_to:'A', assigned_to:'B', submitted:true, note:'請確認'};
+    assert.match(gas.buildDutySummary_([record],[],week,monday), /原排 A · 實際 B · 已提交/);
+    assert.match(gas.buildRoutineSummary_([{last_done:week,name:'清點',completed:true}],monday),/上週完成 1 件/);
+    assert.match(gas.siteLinkHtml_('總覽','overview',week), /week=2026-12-07#\/overview/);
+});

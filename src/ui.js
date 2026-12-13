@@ -134,7 +134,7 @@ export function fillInstrumentSelect(selectId, instruments, location = '', selec
 
     const items = buildInstrumentSelectItems(instruments, location, selectedId);
     const placeholder = !location && !selectedId
-        ? '請先選擇實驗區域...'
+        ? '選擇儀器'
         : (items.length === 0 ? '該區域無設備...' : '請選擇故障儀器...');
     replaceSelectOptions(select, placeholder, items, selectedId);
 }

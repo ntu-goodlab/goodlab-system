@@ -270,7 +270,7 @@ export const authModule = {
             element.style.display = this.currentRole === 'Admin' ? '' : 'none';
         });
 
-        const navIds = ['overview', 'logs', 'routine', 'duty', 'inventory', 'accounting', 'members', 'employment', 'instruments'];
+        const navIds = ['overview', 'logs', 'routine', 'duty', 'accounting', 'members', 'employment', 'instruments'];
         const allowedIds = this.getAllowedTabs().filter(id => navIds.includes(id));
         const allowedSet = new Set(allowedIds);
 
@@ -281,12 +281,13 @@ export const authModule = {
 
         // 現有四個常用入口維持優先；五個以內全部直接顯示。
         const mobileLayout = getMobileNavigationLayout(allowedIds, {
-            priorityIds: ['overview', 'instruments', 'duty', 'inventory']
+            priorityIds: ['overview', 'duty', 'accounting', 'logs', 'instruments']
         });
         const directSet = new Set(mobileLayout.directIds);
         const overflowSet = new Set(mobileLayout.overflowIds);
 
         document.querySelectorAll('.mobile-nav-item[data-nav-tab]').forEach(button => {
+            if (button.dataset.navTab === 'logs') button.querySelector('span').textContent = this.currentRole === 'Admin' ? 'Log 回報' : '維修紀錄';
             button.style.display = directSet.has(button.dataset.navTab) ? 'flex' : 'none';
         });
         document.querySelectorAll('.mobile-drawer-item[data-nav-tab]').forEach(button => {
@@ -331,7 +332,7 @@ export const authModule = {
 
         if (this.currentRole === 'User') {
             const pageContent = this.userHelpDocs?.[tabName] || '<p>本頁目前沒有額外操作說明。</p>';
-            const pageNames = { overview: '實驗室總覽', duty: '值日生工作', 'duty-history': '值日生執行紀錄', inventory: '財產清冊', instruments: '儀器設備', members: '實驗室成員' };
+            const pageNames = { overview: '實驗室總覽', duty: '值日生工作', 'duty-history': '值日生執行紀錄', inventory: '年度盤點', instruments: '儀器與產編', members: '實驗室成員' };
             if (title) title.textContent = 'GOODLAB 使用說明';
             body.innerHTML = `<section class="help-current-page"><span class="help-eyebrow">目前頁面</span><h4>${escapeHtml(pageNames[tabName] || 'GOODLAB')}</h4>${pageContent}</section>${commonQuestions}`;
         } else if (this.currentRole === 'Admin') {

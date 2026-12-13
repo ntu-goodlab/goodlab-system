@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getMobileNavigationLayout } from '../src/mobile-navigation.js';
 
-const priorityIds = ['overview', 'instruments', 'duty', 'inventory'];
+const priorityIds = ['overview', 'duty', 'accounting', 'logs', 'instruments'];
 
 test('五個可用頁面全部放在手機底部，不顯示更多', () => {
     const layout = getMobileNavigationLayout(
@@ -10,7 +10,7 @@ test('五個可用頁面全部放在手機底部，不顯示更多', () => {
         { priorityIds }
     );
 
-    assert.deepEqual(layout.directIds, ['overview', 'instruments', 'duty', 'inventory', 'members']);
+    assert.deepEqual(layout.directIds, ['overview', 'duty', 'instruments', 'inventory', 'members']);
     assert.deepEqual(layout.overflowIds, []);
     assert.equal(layout.showMore, false);
 });
@@ -21,8 +21,8 @@ test('超過五個頁面時顯示四個主要入口與更多', () => {
         { priorityIds }
     );
 
-    assert.deepEqual(layout.directIds, ['overview', 'instruments', 'duty', 'inventory']);
-    assert.deepEqual(layout.overflowIds, ['logs', 'routine', 'accounting', 'members', 'employment']);
+    assert.deepEqual(layout.directIds, ['overview', 'duty', 'accounting', 'logs']);
+    assert.deepEqual(layout.overflowIds, ['instruments', 'routine', 'inventory', 'members', 'employment']);
     assert.equal(layout.showMore, true);
 });
 

@@ -4,6 +4,8 @@ import { doc, runTransaction } from 'firebase/firestore';
 export async function writeInventoryImportChunk(db, payloads, jobId) {
     if (!jobId || payloads.length > 100) throw new Error('匯入批次格式不正確');
     return runTransaction(db, async tx => {
+        const settings = await tx.get(doc(db, 'inventory', '_SETTINGS_'));
+        if (settings.data()?.resetId) throw Error('盤點重設中，請稍後再匯入。');
         const rows = [];
         for (const payload of payloads) {
             const ref = doc(db, 'inventory', payload.Property_ID);

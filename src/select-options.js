@@ -81,12 +81,12 @@ export function buildInstrumentSelectItems(instruments, location = '', selectedI
     const items = records
         .filter(instrument =>
             instrument?.Is_Active === true
-            && normalizeId(instrument?.Location) === normalizedLocation
+            && (!normalizedLocation || normalizeId(instrument?.Location) === normalizedLocation)
             && normalizeId(getId(instrument))
         )
         .map(instrument => ({
             value: normalizeId(getId(instrument)),
-            label: getLabel(instrument)
+            label: !normalizedLocation && instrument.Location ? getLabel(instrument) + " · " + instrument.Location : getLabel(instrument)
         }));
 
     return appendSelectedLegacyItem(

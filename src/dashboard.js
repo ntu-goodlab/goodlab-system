@@ -1,3 +1,4 @@
+import { weeklyData } from './week-summary.js';
 /**
  * GOODLAB — 總覽與公告模組
  *
@@ -33,53 +34,13 @@ const displayDate = value => {
     return date.toLocaleDateString('zh-TW', { year: 'numeric', month: 'numeric', day: 'numeric' });
 };
 
-const startOfLocalWeek = (date = new Date()) => {
-    const result = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-    const daysSinceMonday = (result.getDay() + 6) % 7;
-    result.setDate(result.getDate() - daysSinceMonday);
-    return result;
-};
-
-const getCurrentWeekRange = () => {
-    const start = startOfLocalWeek();
-    const end = new Date(start);
-    end.setDate(end.getDate() + 7);
-    const displayEnd = new Date(end);
-    displayEnd.setDate(displayEnd.getDate() - 1);
-    return {
-        start: localDateString(start),
-        end: localDateString(end),
-        label: `${start.getMonth() + 1}/${start.getDate()}–${displayEnd.getMonth() + 1}/${displayEnd.getDate()}`
-    };
-};
-
-const recordDate = value => {
-    const raw = String(value || '').trim();
-    if (!raw) return '';
-    if (raw.length <= 10) return raw.slice(0, 10);
-    const date = new Date(raw);
-    return Number.isNaN(date.getTime()) ? raw.slice(0, 10) : localDateString(date);
-};
-
-const getMaintenanceChangeRange = () => {
-    const today = new Date();
-    const start = startOfLocalWeek(today);
-    start.setDate(start.getDate() - 7);
-    const end = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    end.setDate(end.getDate() + 1);
-    return {
-        start: localDateString(start),
-        end: localDateString(end),
-        label: `${start.getMonth() + 1}/${start.getDate()}–今天`
-    };
-};
-
 const formatMoney = value => {
     const amount = Number(value) || 0;
     return `${amount < 0 ? '-' : ''}$${Math.abs(amount).toLocaleString('zh-TW')}`;
 };
 
 export const dashboardModule = {
+    previousWeek: new URLSearchParams(location.search).get('week') === weeklyData({}, true).start,
     overviewEditorOpen: false,
     overviewMeetingEditorOpen: false,
     overviewNoticeEditId: null,
@@ -196,9 +157,9 @@ export const dashboardModule = {
 
     _renderBulletins: function(isAdmin) {
         const visibleBulletins = this._getVisibleBulletins();
-        const source = isAdmin ? [...(this.data.bulletins || [])] : visibleBulletins;
+        const source = isAdmin && this.showAllNotices ? [...(this.data.bulletins || [])] : visibleBulletins;
         const meeting = source.find(item => item._id === 'meeting' || item.kind === 'meeting')
-            || (isAdmin ? { _id: 'meeting', kind: 'meeting', title: '本學期 Meeting', published: false } : null);
+            || (isAdmin && this.showAllNotices ? { _id: 'meeting', kind: 'meeting', title: '本學期 Meeting', published: false } : null);
         const notices = source
             .filter(item => item.kind !== 'meeting' && item._id !== 'meeting')
             .sort((a, b) => {
@@ -208,7 +169,7 @@ export const dashboardModule = {
             });
         const today = localDateString();
 
-        const meetingStatus = isAdmin && meeting.published === false
+        const meetingStatus = isAdmin && meeting?.published === false
             ? '<span class="status-badge">未顯示</span>'
             : '<span class="status-badge status-badge-info">固定資訊</span>';
         const meetingHtml = meeting ? `<article class="overview-meeting">
@@ -251,7 +212,7 @@ export const dashboardModule = {
         return `<section class="overview-panel" aria-labelledby="overview-bulletin-heading">
             <div class="overview-panel-header">
                 <div><h3 id="overview-bulletin-heading">實驗室公告</h3><p>包含本學期 Meeting 與近期通知</p></div>
-                ${isAdmin ? '<div class="toolbar-actions"><button type="button" class="btn btn-secondary btn-sm" onclick="app.switchTab(&quot;routine&quot;)">管理行事</button><button type="button" class="btn btn-primary btn-sm" onclick="app.openOverviewNoticeComposer()"><i class="ph ph-plus" aria-hidden="true"></i>新增公告</button></div>' : ''}
+                ${isAdmin ? '<div class="toolbar-actions"><button class="btn btn-secondary btn-sm" onclick="app.showAllNotices=!app.showAllNotices;app.renderOverview()">' + (this.showAllNotices ? '只看有效公告' : '全部公告') + '</button><button type="button" class="btn btn-secondary btn-sm" onclick="app.switchTab(&quot;routine&quot;)">管理行事</button><button type="button" class="btn btn-primary btn-sm" onclick="app.openOverviewNoticeComposer()"><i class="ph ph-plus" aria-hidden="true"></i>新增公告</button></div>' : ''}
             </div>
 
             <div class="overview-bulletin-list">${meetingHtml}${noticeHtml}${emptyHtml}</div>
@@ -305,100 +266,83 @@ export const dashboardModule = {
         </section>`;
     },
 
-    _getMaintenanceOverview: function() {
-        const range = getMaintenanceChangeRange();
-        const open = (this.data.logs || [])
-            .filter(log => log.Status !== 'Closed')
-            .sort((a, b) => String(b.Date_Reported || '').localeCompare(String(a.Date_Reported || '')));
-        const items = (this.data.logs || [])
-            .map(log => {
-                const changeDates = [log.Updated_At, log.Date_Resolved, log.Created_At, log.Date_Reported]
-                    .map(recordDate)
-                    .filter(Boolean)
-                    .sort((a, b) => b.localeCompare(a));
-                return { log, changedOn: changeDates[0] || '' };
-            })
-            .filter(item => item.changedOn >= range.start && item.changedOn < range.end)
-            .sort((a, b) => b.changedOn.localeCompare(a.changedOn));
-        return { open, items, range };
+    _weekCards() {
+        const w = weeklyData(this.data, this.previousWeek);
+        const live = this._getOverviewDutyData();
+        const duty = w.duty || (!this.previousWeek && live.record);
+        const member = id => this.data.members.find(m => m.Student_ID === id)?.Name_Ch || id || '未指定';
+        const assigned = member(duty?.assigned_to || (!this.previousWeek ? live.assignedTo : ''));
+        const ordered = DUTY_SUPPLY_ITEMS.filter(i => duty?.supplies?.[i.id] === 'ordered').map(i => i.name);
+        const pending = w.pending.reduce((sum, x) => sum + Math.abs(Number(x.Amount) || 0), 0);
+        const log = x => [x.Log_ID, [this.data.instruments.find(i => i.Instrument_ID === x.Instrument_ID)?.Name || x.Instrument_ID,
+            x.Problem_Desc, x.Solution, x.Status === 'Closed' ? '已結案' : '未結案', x.Date_Reported, x.Date_Resolved].filter(Boolean).join(' · ')];
+        const bill = x => [x.Txn_ID, [x.Description, formatMoney(x.Amount), x.Payer === 'Fund' ? '公積金' : member(x.Payer), x.Date,
+            x.Payback_Date && '還款 ' + x.Payback_Date].filter(Boolean).join(' · ')];
+        const task = x => [x._id, [x.name, x.next_due].join(' · ')];
+        const cards = {
+            duty: { title:'值日生', sources:['members','duty_records'], icon:'broom',
+                main: duty ? assigned : '尚無紀錄',
+                sub: duty?.submitted ? '已提交' : duty ? (this.previousWeek ? '未提交' : `已完成 ${live.completedCount} / ${live.totalCount} 項`) : '',
+                groups: duty ? { '排班與進度': [[null, `原排 ${member(duty.scheduled_to)} · 實際 ${assigned} · ${duty.submitted ? '已提交' : '未提交'}`]],
+                    '已叫貨': ordered.map(name => [null,name]), '交接留言': duty.note ? [[null,duty.note]] : [],
+                    ...(!this.previousWeek && live.nextMember ? { '下週安排': [[null,live.nextLabel + ' · ' + member(live.nextMember.Student_ID)]] } : {}) } : {} },
+            logs: { title:'維修紀錄', sources:['logs','instruments'], icon:'wrench',
+                main: `新增 ${w.created.length} · 更新 ${w.updated.length}`, sub: `目前未結案 ${w.open.length} 件`,
+                groups: { '新增回報': w.created.map(log), '舊案更新': w.updated.map(log), '目前未結案': w.open.map(log) } },
+            accounting: { title:'公積金', sources:['accounting','members'], icon:'wallet',
+                main: formatMoney(this.getAccountingSummary().totalBalance), sub: `新增 ${w.entries.length} · 還款 ${w.repayments.length} · 待還 ${formatMoney(pending)}`,
+                groups: { '新增帳目': w.entries.map(bill), '期間還款': w.repayments.map(bill), '目前待還': w.pending.map(bill) } },
+            routine: { title:'行事', sources:['routines'], icon:'calendar-dots',
+                main: `完成 ${w.done.length} · 逾期 ${w.overdue.length}`, sub: `${w.reference} 起七天內 ${w.soon.length} 件`,
+                groups: { '期間完成': w.done.map(r => [r._id, r.name + ' · ' + (r.last_done || r.completed_at)]), '逾期': w.overdue.map(task), '七天內到期': w.soon.map(task) } }
+        };
+        for (const c of Object.values(cards)) {
+            const states = c.sources.map(k => this.realtimeLoadState[k]);
+            if (!states.every(s => s === 'loaded')) {
+                c.main = states.includes('error') ? '讀取失敗' : '載入中…';
+                c.groups = {};
+                c.sub = '';
+            }
+        }
+        return { cards, period: w.start + ' – ' + w.last + (this.previousWeek ? ' · 依目前資料重算' : '') };
     },
 
-    _getAccountingChanges: function() {
-        const range = getCurrentWeekRange();
-        const events = [];
-        (this.data.accounting || []).forEach(item => {
-            const createdDate = recordDate(item.Created_At || item.Date);
-            if (createdDate >= range.start && createdDate < range.end) {
-                events.push({ type: 'created', date: createdDate, sortDate: item.Created_At || item.Date, item });
-            }
-            const paybackDate = recordDate(item.Payback_Date);
-            if (item.Payer !== 'Fund' && paybackDate >= range.start && paybackDate < range.end) {
-                events.push({ type: 'payback', date: paybackDate, sortDate: item.Payback_Date, item });
-            }
-        });
-        return events.sort((a, b) => String(b.sortDate || '').localeCompare(String(a.sortDate || '')));
+    _renderOperationsOverview() {
+        const { cards, period } = this._weekCards();
+        return `<section class="weekly"><div class="week-top"><div class="week-tabs">
+            ${['本週總覽','上週總覽'].map((label,i) => `<button aria-pressed="${Boolean(i) === Boolean(this.previousWeek)}" onclick="app.previousWeek=${Boolean(i)};app.renderOverview()">${label}</button>`).join('')}
+            </div><small>${period}</small></div><div class="week-grid">
+            ${Object.entries(cards).map(([key,c]) => `<button class="week-card" onclick="app.openWeekDetail('${key}')">
+            <span><i class="ph ph-${c.icon}"></i> ${c.title}<i class="ph ph-caret-right"></i></span>
+            <strong>${escapeHtml(c.main)}</strong><small>${escapeHtml(c.sub)}</small></button>`).join('')}</div></section>`;
     },
 
-    _renderOperationsOverview: function() {
-        const maintenance = this._getMaintenanceOverview();
-        const accountingEvents = this._getAccountingChanges();
-        const routines = typeof this.getUpcomingRoutines === 'function' ? this.getUpcomingRoutines(6) : [];
-        const instrumentName = id => this.data.instruments.find(item => item.Instrument_ID === id)?.Name || id || '未指定儀器';
-
-        const maintenanceRows = maintenance.items.map(({ log, changedOn }) => {
-            const closed = log.Status === 'Closed';
-            const detail = `${log.Problem_Desc || '未填問題描述'}${closed && log.Solution ? `；處理：${log.Solution}` : ''}`;
-            return `<button type="button" class="overview-feed-row" onclick="app.openLogModal('${escapeHtml(log.Log_ID || log._id)}')">
-                <span class="overview-feed-dot ${closed ? 'is-closed' : 'is-open'}"></span>
-                <span class="overview-feed-copy"><strong>${escapeHtml(instrumentName(log.Instrument_ID))}</strong><small>${escapeHtml(detail)}</small></span>
-                <span class="overview-feed-meta"><span class="status-badge ${closed ? 'status-badge-success' : 'status-badge-danger'}">${closed ? '已解決' : '待處理'}</span><small>${escapeHtml(changedOn)}</small></span>
-            </button>`;
-        }).join('');
-
-        const typeNames = { School: '報帳', Lab: '內帳', Income: '匯入', Deposit: '匯入', Withdraw: '提款', Withdrawal: '提款' };
-        const accountingRows = accountingEvents.slice(0, 6).map(event => {
-            const item = event.item;
-            const isPayback = event.type === 'payback';
-            const payer = isPayback ? this.getMemberName(item.Payer) : '';
-            const title = isPayback ? `${payer} 完成還款` : (item.Description || '未填帳務項目');
-            const detail = isPayback ? (item.Description || '帳務還款') : (typeNames[item.Type] || item.Type || '帳務');
-            return `<button type="button" class="overview-feed-row" onclick="app.openAccModal('${escapeHtml(item.Txn_ID || item._id)}')">
-                <span class="overview-feed-dot ${isPayback ? 'is-paid' : 'is-accounting'}"></span>
-                <span class="overview-feed-copy"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(detail)}</small></span>
-                <span class="overview-feed-meta"><strong>${formatMoney(isPayback ? Math.abs(Number(item.Amount) || 0) : item.Amount)}</strong><small>${escapeHtml(event.date)}</small></span>
-            </button>`;
-        }).join('');
-
-        const routineRows = routines.map(routine => {
-            const today = localDateString();
-            const overdue = routine.next_due && routine.next_due < today;
-            const dateLabel = routine.next_due || '未設定日期';
-            return `<button type="button" class="overview-feed-row" onclick="app.switchTab('routine')">
-                <span class="overview-feed-dot ${overdue ? 'is-open' : 'is-routine'}"></span>
-                <span class="overview-feed-copy"><strong>${escapeHtml(routine.name)}</strong><small>${escapeHtml(routine.category || '實驗室行事')}</small></span>
-                <span class="overview-feed-meta"><span class="${overdue ? 'routine-status-overdue' : 'routine-status-ok'}">${overdue ? '已逾期' : escapeHtml(dateLabel)}</span></span>
-            </button>`;
-        }).join('');
-
-        return `<section class="overview-panel overview-live-panel" aria-labelledby="overview-live-heading">
-            <div class="overview-panel-header">
-                <div><h3 id="overview-live-heading">本週實驗室近況</h3><p>內容會隨網站資料即時更新</p></div>
-            </div>
-            <div class="overview-live-grid">
-                <article class="overview-live-column">
-                    <div class="overview-live-heading"><div><span>維修異動 ${maintenance.range.label}</span><strong>${maintenance.open.length} 筆待處理</strong></div><button type="button" onclick="app.switchTab('logs')">查看全部</button></div>
-                    <div class="overview-feed-list">${maintenanceRows || '<div class="overview-empty-compact">上週一至今天沒有維修異動。</div>'}</div>
-                </article>
-                <article class="overview-live-column">
-                    <div class="overview-live-heading"><div><span>帳務變動</span><strong>本週 ${accountingEvents.length} 筆</strong></div><button type="button" onclick="app.switchTab('accounting')">查看全部</button></div>
-                    <div class="overview-feed-list">${accountingRows || '<div class="overview-empty-compact">本週尚無帳務變動。</div>'}</div>
-                </article>
-                <article class="overview-live-column">
-                    <div class="overview-live-heading"><div><span>近期行事</span><strong>${routines.length} 項</strong></div><button type="button" onclick="app.switchTab('routine')">查看全部</button></div>
-                    <div class="overview-feed-list">${routineRows || '<div class="overview-empty-compact">目前沒有近期行事。</div>'}</div>
-                </article>
-            </div>
-        </section>`;
+    openWeekDetail(key) {
+        if (this.currentRole !== 'Admin') return;
+        const { cards, period } = this._weekCards();
+        const c = cards[key];
+        const dialog = document.createElement('dialog');
+        dialog.id = 'week-detail';
+        dialog.setAttribute('aria-labelledby', 'week-heading');
+        dialog.innerHTML = `<header><h3 id="week-heading">${c.title}</h3><button class="btn btn-secondary" autofocus>關閉</button></header>
+            <small>${period}</small><p>${escapeHtml(c.main)}　${escapeHtml(c.sub)}</p>
+            ${Object.entries(c.groups).map(([label, rows]) => `<h4>${label}（${rows.length}）</h4>${rows.map(([id,text]) =>
+                id ? `<button data-item="${escapeHtml(id)}">${escapeHtml(text)} ›</button>` : `<p>${escapeHtml(text)}</p>`).join('')}`).join('')}
+            <button class="btn btn-primary" data-page>前往${key === 'duty' && this.previousWeek ? '執行紀錄' : c.title}</button>`;
+        dialog.onclick = event => {
+            const button = event.target.closest('button');
+            if (!button) return;
+            dialog.close();
+            if (this.currentRole !== 'Admin') return;
+            if (button.hasAttribute('data-page')) this.switchTab(key === 'duty' && this.previousWeek ? 'duty-history' : key);
+            if (button.dataset.item) {
+                const method = {logs:'openLogModal', accounting:'openAccModal', routine:'openRoutineEditModal'}[key];
+                this[method](button.dataset.item);
+            }
+        };
+        dialog.onclose = () => dialog.remove();
+        document.body.append(dialog);
+        dialog.showModal();
     },
 
     _renderRoutineSummary: function(isAdmin) {
@@ -441,7 +385,7 @@ export const dashboardModule = {
             <div class="overview-shortcuts">
                 <button type="button" onclick="app.switchTab('duty')"><i class="ph ph-broom" aria-hidden="true"></i><span><strong>值日生工作</strong><small>清潔與耗材清點</small></span></button>
                 <button type="button" onclick="app.switchTab('logs')"><i class="ph ph-wrench" aria-hidden="true"></i><span><strong>維修紀錄</strong><small>查看故障與處理進度</small></span></button>
-                <button type="button" onclick="app.switchTab('instruments')"><i class="ph ph-microscope" aria-hidden="true"></i><span><strong>儀器設備</strong><small>查詢儀器資料</small></span></button>
+                <button type="button" onclick="app.switchTab('instruments')"><i class="ph ph-microscope" aria-hidden="true"></i><span><strong>儀器與產編</strong><small>查詢設備或年度盤點</small></span></button>
                 ${vendorResource ? `<a href="${safeUrl(vendorResource.url)}" target="_blank" rel="noopener noreferrer"><i class="ph ph-address-book" aria-hidden="true"></i><span><strong>廠商聯絡資料</strong><small>${escapeHtml(vendorResource.label)}</small></span></a>` : ''}
             </div>
         </section>`;
@@ -503,12 +447,10 @@ export const dashboardModule = {
         const tasks = this._getOverviewTasks(dutyData);
 
         if (isAdmin) {
-            const accounting = typeof this.getAccountingSummary === 'function' ? this.getAccountingSummary() : null;
-            const openLogs = this.data.logs.filter(item => item.Status !== 'Closed').length;
             container.innerHTML = `
-                ${this._renderStatusStrip(dutyData, true, accounting, openLogs)}
                 ${this._renderOperationsOverview()}
-                ${this._renderBulletins(true)}`;
+                ${this.realtimeLoadState.bulletins === 'loaded' ? this._renderBulletins(true) :
+                    (this.realtimeLoadState.bulletins === 'error' ? '公告讀取失敗' : '公告載入中…')}`;
             restoreFormDrafts(container, drafts);
             return;
         }
