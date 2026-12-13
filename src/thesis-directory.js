@@ -14,11 +14,22 @@ function cardNote(group) {
 
 export function candidatePapers(member, members, papers) {
     const name = member.Name_Ch?.trim();
-    if (!name || members.filter(m => m.Name_Ch?.trim() === name).length !== 1) return [];
+    if (!name || member.Status !== 'Alumni') return [];
     const degree = { Master: '碩士', PhD: '博士' }[member.Degree];
+    if (!degree) return [];
     const matches = papers.filter(p => p.author === name && !p.joint);
-    if (!matches.some(p => p.degree === degree) || new Set(matches.map(key)).size !== 1) return [];
-    return matches;
+    const candidates = matches.filter(p => p.degree === degree);
+    if (candidates.length !== 1) return [];
+    const rows = matches.filter(p => key(p) === key(candidates[0]));
+    const owners = members.filter(m => m.Status === 'Alumni' && m.Name_Ch?.trim() === name &&
+        rows.some(p => p.degree === ({ Master: '碩士', PhD: '博士' })[m.Degree]));
+    return owners.length === 1 ? rows : [];
+}
+
+export function matchDirectory(members, papers) {
+    const matches = new Map(members.map(m => [m, candidatePapers(m, members, papers)]));
+    const represented = new Set([...matches.values()].flat().map(p => p.id));
+    return { matches, archive: papers.filter(p => !represented.has(p.id)) };
 }
 
 export const paperYear = p => p.year ? p.year + ' 學年度' : p.published + ' 出版';
@@ -36,10 +47,10 @@ function thesisLine(p) {
 export function relatedPapers(member,members,papers) {
     const rows = candidatePapers(member,members,papers);
     if (!rows.length) return '';
-    return `<div class="paper-candidate">${rows[0].graduated?'':'<small>同名論文 · 待核對</small>'}${rows.map(thesisLine).join('')}</div>`;
+    return `<div class="paper-candidate"><strong>畢業論文</strong>${rows.map(thesisLine).join('')}</div>`;
 }
 
-export function authorCards(papers, term, joint = false) {
+export function authorCards(papers, term, joint = false, memberCards = []) {
     const groups = new Map();
     for (const p of papers) {
         if (!p.author || Boolean(p.joint) !== joint) continue;
@@ -49,11 +60,10 @@ export function authorCards(papers, term, joint = false) {
     }
     const rows = [...groups.values()].filter(group => group.some(p =>
         [p.author,p.title,p.dept,p.degree,paperYear(p),p.graduated].join(' ').toLowerCase().includes(term)));
-    if (!rows.length) return '';
+    if (!rows.length && !memberCards.length) return '';
     return `<section class="member-directory-group">
-        <div class="member-directory-heading"><h3>${joint?'共同指導':'歷屆成員'}<span>${rows.length} 筆</span></h3></div>
-        <small>${joint?'共同指導論文單獨列出，不計入歷屆成員。':'依指導論文整理。同名作者依學位與學年度區分。'}</small>
-        <div class="member-directory-grid">${rows.map(group=>`<article class="member-directory-card author-card">
+        <div class="member-directory-heading"><h3>${joint?'共同指導':'歷屆成員'}<span>${rows.length + memberCards.length} 筆</span></h3></div>
+        <div class="member-directory-grid">${memberCards.join('')}${rows.map(group=>`<article class="member-directory-card author-card">
             <div><strong>${esc(group[0].author)}</strong>${cardNote(group) ? `<small>${cardNote(group)}</small>` : ''}</div>
             ${group.map(thesisLine).join('')}
         </article>`).join('')}</div></section>`;

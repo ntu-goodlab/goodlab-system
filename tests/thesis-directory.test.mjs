@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {candidatePapers,paperList,authorCards} from '../src/thesis-directory.js';
+import {matchDirectory,relatedPapers,candidatePapers,paperList,authorCards} from '../src/thesis-directory.js';
 const data = JSON.parse(readFileSync(new URL('../src/theses.json',import.meta.url)));
 test('bibliography has unique records and sourced authors',()=>{
     assert.equal(new Set(data.map(p=>p.id)).size,135);
@@ -16,7 +16,7 @@ test('bibliography has unique records and sourced authors',()=>{
 test('ambiguous names never get suggestions',()=>{
     const m = {Name_Ch:'陳奕廷',Degree:'Master'};
     assert.deepEqual(candidatePapers(m,[m],data),[]);
-    const a = {Name_Ch:'施雨葳',Degree:'Master'};
+    const a = {Name_Ch:'施雨葳',Degree:'Master',Status:'Alumni'};
     assert.deepEqual(candidatePapers(a,[a,a],data),[]);
     assert.equal(candidatePapers(a,[a],data)[0].id,'84534');
 });
@@ -64,4 +64,22 @@ test('distinguish the two Chen graduates and retain the tentative Lu label',()=>
     }
     for (const author of ['李偉愷','張景翔']) assert.match(authorCards(data,author),/碩博合列<\/small>/);
     assert.match(authorCards(data,'呂濬洋'),/碩博合列 · 推定/);
+});
+
+test('alumni and papers share one grid without duplicating a matched author',()=>{
+    const alumni = ['施雨葳','李偉愷','無論文','陳奕廷','陳奕廷'].map((Name_Ch,i)=>({
+        Name_Ch,Status:'Alumni',Degree:i===4?'PhD':'Master'
+    }));
+    const {matches,archive} = matchDirectory(alumni,data);
+    assert.deepEqual([...matches.values()].map(rows=>rows.length),[1,2,0,1,1]);
+    assert.equal(archive.length,130);
+    const html = authorCards(archive,'',false,alumni.map(m=>'<article>'+m.Name_Ch+relatedPapers(m,alumni,data)+'</article>'));
+    assert.equal(html.split('施雨葳').length,2);
+    assert.equal(html.split('member-directory-grid').length,2);
+    assert.match(html,/無論文<\/article>/);
+    assert.match(html,/畢業論文/);
+    assert.doesNotMatch(html,/待核對/);
+    assert.equal(authorCards([], '',false,['only member']).includes('only member'),true);
+    const active={...alumni[0],Status:'Active'};
+    assert.deepEqual(candidatePapers(active,[active],data),[]);
 });
