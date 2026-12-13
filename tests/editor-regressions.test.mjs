@@ -115,15 +115,23 @@ test('編輯帳務使用欄位更新，新增才寫入建立時間', async () =>
         if (!fields.has(id)) fields.set(id, { value: values[id] || '' });
         return fields.get(id);
     } }, db: {}, doc: (_db, collection, id) => `${collection}/${id}`,
-    updateDoc: async (_ref, data) => calls.push(['update', data]),
-    setDoc: async (_ref, data) => calls.push(['set', data]), closeModal() {}, showNotification() {} };
+    runTransaction: (_db, fn) => fn({
+        get: ref => ({ exists: () => ref.endsWith('/existing'), data: () => ({}) }),
+        update: (_ref, data) => calls.push(['update', data]),
+        set: (_ref, data) => calls.push(['set', data])
+    }), closeModal() {}, showNotification() {} };
     const app = loadModule('accounting.js', 'accountingModule', context);
     app.data = { accounting: [{ Txn_ID: 'existing', Created_At: '2026-01-01' }] };
+    app.editingAccount = app.data.accounting[0];
     await app.saveAccounting();
     assert.equal(calls[0][0], 'update');
     assert.equal(Object.hasOwn(calls[0][1], 'Created_At'), false);
     assert.equal(calls[0][1].Amount, -120);
+    app.editingAccount = { Txn_ID: 'existing', Updated_At: 'old' };
+    await app.saveAccounting();
+    assert.equal(calls.length, 1);
     fields.get('Txn_ID').value = 'new';
+    app.editingAccount = null;
     await app.saveAccounting();
     assert.equal(calls[1][0], 'set');
     assert.ok(calls[1][1].Created_At);
@@ -133,12 +141,14 @@ test('儀器儲存失敗後重試，仍保留全部產編關聯', async () => {
     let fail = true;
     const writes = [];
     const context = { document: { getElementById: id => ({ value: id === 'Instrument_ID' ? 'I1' : '' }), querySelectorAll: () => [] },
-        db: {}, doc: () => 'instruments/I1', setDoc: async (_ref, payload) => {
+        db: {}, doc: (_db, name, id) => name + '/' + id,
+        runTransaction: (_db, fn) => fn({ get: ref => ({ exists: () => ref.startsWith('inventory/'), data: () => ({}) }),
+        update() {}, set: (_ref, payload) => {
             writes.push([...payload.Linked_Property_IDs]);
             if (fail) throw new Error('test interruption');
-        }, alert() {} };
+        } }), alert() {} };
     const app = loadModule('instruments.js', 'instrumentsModule', context);
-    Object.assign(app, { currentRole: 'Admin', currentEditingInstTags: ['P1'], tempLinkedPropId: 'P2', currentInstIsActive: true,
+    Object.assign(app, { currentRole: 'Admin', currentEditingInstTags: ['P1', 'P2'], data: { instruments: [] }, currentInstIsActive: true,
         closeModal() {}, showNotification() {}, renderInstruments() {}, renderInventory() {} });
     await app.saveInstrument();
     assert.deepEqual(Array.from(app.currentEditingInstTags), ['P1', 'P2']);
@@ -414,4 +424,68 @@ test('單月草稿保留期間外既有調整，拒絕負數或非整數', () =>
     assert.equal(result.errors.length, 2);
     assert.equal(result.overrides['2026-09'].amount, 0);
     assert.equal(Object.hasOwn(result.overrides, '2026-10'), false);
+});
+
+test('另一台儀器已取得產編時停止整筆關聯，不覆寫位置', async () => {
+    const writes = [];
+    const context = { db:{}, doc: (_db,name,id) => name + '/' + id,
+        runTransaction: (_db,fn) => fn({
+            get: ref => ({exists:()=>true,data:()=>ref.startsWith('inventory/')
+                ? { Linked_Instrument_ID:'I2', Location:'B' } : {Location:'A'}}),
+            set: (...args) => writes.push(args), update: (...args) => writes.push(args)
+        }) };
+    const app = loadModule('instruments.js','instrumentsModule',context);
+    app.data = {instruments:[]};
+    await assert.rejects(app.saveInstrumentLinks('I1',{Location:'A'},{Linked_Property_IDs:['P1']}),/其他儀器/);
+    assert.equal(writes.length,0);
+});
+
+import { assetIndex, matchesAsset } from '../src/asset-search.js';
+
+test('報帳查詢使用俗稱、登記名稱、型號和產編，未關聯項目仍可查', () => {
+    const linked = {Property_ID:'P1',Name:'光學膜厚系統',Model:'T-10'};
+    const extra = {Property_ID:'P2',Name:'幫浦'};
+    const {properties, owners} = assetIndex([linked,extra,{Property_ID:'_SETTINGS_'}],
+        [{Name:'薄膜機',Instrument_ID:'I1',Linked_Property_IDs:['P1']}]);
+    assert.equal(properties.size,2);
+    for (const query of ['薄膜機','薄膜 t-10','P1','光學膜厚','i1']) {
+        assert.equal(matchesAsset(linked,owners.get('P1'),query),true);
+    }
+    assert.equal(matchesAsset(extra,[],'幫浦'),true);
+    assert.equal(matchesAsset(extra,[],'薄膜機'),false);
+});
+
+test('儲存進度、填日期結案、撤銷日期及舊紀錄缺日期', async () => {
+    const fields = Object.entries({Log_ID:'L1',Log_Instrument_ID:'I1',Problem_Desc:'異常',
+        Date_Reported:'2026-12-01',Date_Resolved:'',Solution:'已聯絡廠商',Urgency:'2'})
+        .map(([id,value]) => ({id,value}));
+    const written = [];
+    const controls = {};
+    const context = {document:{
+        getElementById: id => fields.find(field => field.id === id) || (controls[id] ??= {}),
+        querySelector: () => ({}),querySelectorAll: () => fields
+    },db:{},doc:()=>({}),confirm:()=>true,alert:msg=>{throw Error(msg)},
+    runTransaction: (_db,fn) => fn({get:()=>({exists:()=>true,data:()=>app.editingLog}),
+        set:(_ref,payload)=>written.push(payload)})};
+    const app = loadModule('logs.js','logsModule',context);
+    Object.assign(app,{currentRole:'Admin',editingLog:{Status:'Open',Urgency:2},
+        formatDateForInput:()=> '2026-12-13',closeModal(){},showNotification(){}});
+    await app.saveLog();
+    assert.equal(written[0].Status,'Open');
+    assert.equal(written[0].Urgency,2);
+    app.toggleResolutionDate();
+    assert.equal(controls['btn-save-l'].textContent,'儲存並結案');
+    await app.saveLog();
+    assert.equal(written[1].Status,'Closed');
+    assert.equal(written[1].Date_Resolved,'2026-12-13');
+    app.toggleResolutionDate();
+    await app.saveLog();
+    assert.equal(written[2].Status,'Open');
+    app.editingLog={Status:'Closed'};
+    app.keepUndatedClosure=true;
+    await app.saveLog();
+    assert.equal(written[3].Status,'Closed');
+    assert.equal(written[3].Date_Resolved,'');
+    app.toggleResolutionDate();
+    assert.equal(controls['btn-save-l'].textContent,'重新開案');
 });

@@ -24,7 +24,7 @@ const fixtures = {
     members,
     admins: isAdmin ? [legacyAdmin ? { _id: uid } : { _id: uid, student_id: 'preview-admin-a' }] : [],
     inventory: [{ Property_ID: '_SETTINGS_', IsOpen: false },
-        { Property_ID: 'P001-A01-00', Name: '薄膜厚度量測儀', Location: '量測區', Personal_Remark: '靠窗第二張桌子', Status: 'Pending', Brand: 'Demo', Model: 'T-100' },
+        { Property_ID: 'P001-A01-00', Name: '光學式膜厚分析系統', Location: '量測區', Personal_Remark: '靠窗第二張桌子', Status: 'Pending', Brand: 'Demo', Model: 'T-100' },
         { Property_ID: 'P002-A01-00', Name: '真空幫浦', Location: '機房', Status: 'Checked', Checked_By: 'preview-user', Checked_By_Student_ID: 'preview-a' }],
     instruments: [{ Instrument_ID: 'I001', Name: '薄膜厚度量測儀', Location: '量測區', Is_Active: true,
         Manager_ID: 'preview-a', Vendor_Info: '示範廠商，請聯絡設備負責人', Manual_Link: 'http://127.0.0.1:8091/scripts/preview-manual.html', Linked_Property_IDs: ['P001-A01-00'] }],
@@ -34,12 +34,12 @@ const fixtures = {
         supplies: Object.fromEntries(DUTY_SUPPLY_ITEMS.map((item, index) => [item.id, index < 10 ? 'sufficient' : null])) }],
     bulletins: [{ _id: 'meeting', kind: 'meeting', title: '本學期 Meeting', schedule: '每週三 14:00–16:00', location: '討論室', published: true },
         { _id: 'notice-1', kind: 'announcement', title: '共用設備使用提醒', content: '使用完畢請清潔桌面，若設備異常請聯絡負責人。', published: true, priority: 'normal' }],
-    routines: [{ _id: 'routine-1', name: '確認下週 Meeting 資料', next_due: '2026-09-10', category: '例行工作', interval_value: 1, interval_unit: 'month', visible_to_users: true }],
-    accounting: [{ Txn_ID: 'A001', Type: 'Income', Amount: 12000, Payer: 'Fund', Fund_Source: 'Bank', Date: '2026-09-01', Description: '期初餘額' }],
+    routines: [{ _id: 'routine-1', name: '確認下週 Meeting 資料', next_due: shiftDutyDateKey(week, 6), category: '例行工作', interval_value: 1, interval_unit: 'month', visible_to_users: true }],
+    accounting: [{ Txn_ID: 'A001', Type: 'Income', Amount: 12000, Payer: 'Fund', Fund_Source: 'Bank', Date: week, Description: '期初餘額' }],
     logs: [
-        { Log_ID: 'L001', Instrument_ID: 'I001', Problem_Desc: '示範：量測讀值不穩定，已暫停使用', Solution: '等待廠商檢查訊號線', Owner_ID: 'preview-a', Status: 'Open', Urgency: 3, Date_Reported: '2026-09-03' },
-        { Log_ID: 'L002', Instrument_ID: '區域環境', Problem_Desc: '示範：需請廠商確認量測區新增獨立電路的配置，預計安裝在純水設備旁。施工前請先與設備負責人確認動線及停機時間。', Solution: '', Owner_ID: 'preview-admin-a', Status: 'Open', Urgency: 2, Date_Reported: '2026-09-02' },
-        { Log_ID: 'L003', Instrument_ID: 'I001', Problem_Desc: '示範：開機後出現異常聲響，請暫停使用並張貼告示。', Solution: '已聯絡廠商，等待安排到場檢查。\n檢修期間請使用其他設備。', Owner_ID: 'preview-b', Status: 'Open', Urgency: 5, Date_Reported: '2026-09-01' },
+        { Log_ID: 'L001', Instrument_ID: 'I001', Problem_Desc: '示範：量測讀值不穩定，已暫停使用', Solution: '等待廠商檢查訊號線', Owner_ID: 'preview-a', Status: 'Open', Urgency: 3, Date_Reported: week },
+        { Log_ID: 'L002', Instrument_ID: '區域環境', Problem_Desc: '示範：需請廠商確認量測區新增獨立電路的配置，預計安裝在純水設備旁。施工前請先與設備負責人確認動線及停機時間。', Solution: '', Owner_ID: 'preview-admin-a', Status: 'Open', Urgency: 2, Date_Reported: shiftDutyDateKey(week, -2), Updated_At: week },
+        { Log_ID: 'L003', Instrument_ID: 'I001', Problem_Desc: '示範：開機後出現異常聲響，請暫停使用並張貼告示。', Solution: '已聯絡廠商，等待安排到場檢查。\n檢修期間請使用其他設備。', Owner_ID: 'preview-b', Status: 'Open', Urgency: 5, Date_Reported: shiftDutyDateKey(week, -5) },
         { Log_ID: 'L004', Instrument_ID: '區域環境', Problem_Desc: '示範：回收區照明故障', Solution: '已更換燈管並確認照明正常。', Owner_ID: 'preview-a', Status: 'Closed', Urgency: 1, Date_Reported: '2026-08-28', Date_Resolved: '2026-08-29' }
     ],
     projects: [
@@ -66,7 +66,7 @@ if (['carryover', 'completed'].includes(dutyState)) {
 if (new URLSearchParams(location.search).get('empty') === '1') { fixtures.projects = []; fixtures.employments = []; }
 if (approvedPreview) {
     members.push({ Student_ID: 'preview-new', Name_Ch: '待開通同學', Name_En: '', Role: 'User',
-        Status: 'Active', Degree: 'Master', Enrollment_Date: '2026-09-01', Google_UID: null });
+        Status: 'Active', Degree: 'Master', Enrollment_Date: week, Google_UID: null });
     fixtures.member_access = members.filter(m => m.Google_UID).map(m => ({ _id: m.Google_UID,
         student_id: m.Student_ID, email: m.Google_Email || `${m.Google_UID}@example.test`, role: m.Role, approved_at: '2026-01-01T00:00:00.000Z' }));
     fixtures.member_directory = members.map(m => ({ Student_ID: m.Student_ID, Name_Ch: m.Name_Ch,
@@ -127,7 +127,7 @@ export function onSnapshot(source, optionsOrNext, maybeNext) {
 }
 export const onAuthStateChanged = (_auth, next) => { queueMicrotask(() => next(user)); return () => {}; };
 const denyWrite = async () => { throw new Error('這是本地假資料預覽，儲存功能停用。'); };
-const fixtureId = row => row._id || row.Student_ID || row.Property_ID || row.Instrument_ID || row.Txn_ID || row.Log_ID;
+const fixtureId = row => row._id || row.Student_ID || row.Property_ID || row.Txn_ID || row.Log_ID || row.Instrument_ID;
 function readFixture(ref) {
     const [name, id] = ref.path.split('/');
     const data = fixtures[name]?.find(row => fixtureId(row) === id);

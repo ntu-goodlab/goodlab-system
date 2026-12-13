@@ -3,7 +3,7 @@
  * Phase 4：從 script.js 抽出維修紀錄 (logs) 相關邏輯。
  * 所有方法透過 mixin 混入 app 物件，因此使用 this. 存取共享狀態。
  */
-import { db, doc, setDoc } from './firebase.js';
+import { db, doc, runTransaction } from './firebase.js';
 import { LOCATIONS_WITH_OTHER } from './constants.js';
 import { UI } from '../shared.js';
 import { generateId, formatDateForInput, escapeHtml } from './utils.js';
@@ -108,7 +108,8 @@ export const logsModule = {
                             : `<span class="${className}">${content}</span>`;
                     }
                 },
-                { className: 'log-urgency-cell', render: row => `<span class="log-urgency ${row.Urgency >= 5 ? 'is-high' : row.Urgency >= 3 ? 'is-medium' : ''}" aria-label="緊急度 ${escapeHtml(row.Urgency || '—')}，最高 5 級">${escapeHtml(row.Urgency || '—')}<span> / 5</span></span>` },
+                { className: 'log-urgency-cell', render: row => row.Urgency >= 4
+                    ? '<span class="log-urgency is-high">急件</span>' : '<span class="log-urgency">一般</span>' },
                 { className: 'log-report-cell', render: row => `<span class="log-report-date">${escapeHtml(row.Date_Reported ? row.Date_Reported.split('T')[0].split(' ')[0] : '—')}</span><span class="log-reporter">${escapeHtml(this.getMemberName(row.Owner_ID || row.Reporter_ID || row.Reporter))}</span>` },
                 { className: 'log-instrument-cell', render: row => {
                     const inst = this.data.instruments.find(i => i.Instrument_ID === row.Instrument_ID);
@@ -122,26 +123,13 @@ export const logsModule = {
         });
     },
 
-    // === 緊急度顏色 ===
-    getUrgencyColor: function(u) {
-        if(u >= 5) return '#dc3545'; 
-        if(u >= 3) return '#fd7e14'; 
-        return '#198754'; 
-    },
-
-    // === 快速結案 ===
-    quickResolve: function(id) {
+    quickResolve(id) {
         if (this.currentRole !== 'Admin') return;
-        this.openLogModal(id);
-        const statusSelect = document.getElementById('Log_Status');
-        if (statusSelect.value === 'Open') {
-            statusSelect.value = 'Closed';
-            statusSelect.dispatchEvent(new Event('change')); 
-        }
+        this.openLogModal(id, true);
     },
 
     // === 開啟維修紀錄 Modal ===
-    openLogModal: function(inputData = null) {
+    openLogModal: function(inputData = null, progress = false) {
         const modalId = 'log-modal';
         const isAdmin = this.currentRole === 'Admin';
 
@@ -168,6 +156,7 @@ export const logsModule = {
             data = inputData;
         }
 
+        this.editingLog = data;
         const title = data ? '編輯維修紀錄' : '回報維修問題';
 
         // 2. 初始化所有下拉選單 (人員、區域)
@@ -175,7 +164,7 @@ export const logsModule = {
         
         const locSelect = document.getElementById('Log_Location_Filter');
         // ★ Phase 2：改用 constants.js 的 LOCATIONS_WITH_OTHER，移除硬編碼陣列
-        locSelect.innerHTML = '<option value="">(選擇區域)</option>' + 
+        locSelect.innerHTML = '<option value="">全部區域</option>' +
             LOCATIONS_WITH_OTHER.map(a => `<option value="${a}">${a}</option>`).join('');
 
         // 3. 根據有無資料進行填值 (Data Binding)
@@ -190,10 +179,6 @@ export const logsModule = {
             // 下拉選單填值 (回報人)
             const ownerSelect = document.getElementById('Owner_ID');
             ownerSelect.value = data.Owner_ID || '';
-
-            // 更新 UI 狀態按鈕與緊急度
-            this.setLogFormStatus(data.Status || 'Open');
-            this.setUrgency(data.Urgency || 3);
 
             // 重要：反查儀器地點並載入儀器選單
             let instLoc = '';
@@ -215,44 +200,26 @@ export const logsModule = {
             const currentMember = this.data.members.find(m => m.Google_UID === this.currentUser?.uid);
             document.getElementById('Owner_ID').value = currentMember ? currentMember.Student_ID : '';
             
-            this.setLogFormStatus('Open');
-            this.setUrgency(3);
             locSelect.value = '';
             this.filterLogInstruments('', '');
         }
 
-        // 4. 維修表單目前只開放 Admin。
-        const fields = ['Log_Location_Filter', 'Log_Instrument_ID', 'Owner_ID', 'Date_Reported', 'Problem_Desc'];
-        fields.forEach(id => {
-            const el = document.getElementById(id);
-            if (el) {
-                if (el.tagName === 'SELECT' || el.type === 'date') el.disabled = false;
-                else el.readOnly = false;
-            }
-        });
-        const ownerSelect = document.getElementById('Owner_ID');
-        if (ownerSelect) ownerSelect.disabled = false;
-
-        ['Log_Status', 'Solution', 'Date_Resolved'].forEach(id => {
-            const fieldGroup = document.getElementById(id)?.closest('.form-group');
-            if (fieldGroup) fieldGroup.style.display = '';
-        });
-        document.getElementById('Solution').readOnly = false;
-        document.getElementById('Date_Resolved').disabled = false;
-        document.getElementById('Log_Status').disabled = false;
-
-        const urgencyDiv = document.getElementById('urgency-rating');
-        if (urgencyDiv) {
-            urgencyDiv.style.pointerEvents = 'auto';
-            urgencyDiv.style.opacity = '1';
+        this.originalUrgency = Number(data?.Urgency) || 3;
+        this.setUrgency(this.originalUrgency);
+        const resolved = document.getElementById('Date_Resolved');
+        resolved.max = this.formatDateForInput(new Date());
+        if (data?.Status === 'Closed' && !resolved.value) {
+            // 舊紀錄未填結案日，不自動補上今天。
+            this.keepUndatedClosure = true;
+        } else {
+            this.keepUndatedClosure = false;
         }
-
-        const saveBtn = document.getElementById('btn-save-l');
-        const delBtn = document.getElementById('btn-del-l');
-        if (saveBtn) saveBtn.style.display = 'block';
-        if (delBtn) delBtn.style.display = (data && isAdmin) ? 'block' : 'none';
-
+        this.syncLogAction();
+        document.getElementById('btn-del-l').classList.toggle('hidden', !data);
+        document.getElementById('Solution').toggleAttribute('data-initial-focus', progress);
+        document.getElementById('Log_Instrument_ID').toggleAttribute('data-initial-focus', !progress);
         UI.openModal({ modalId, title });
+        document.querySelector('#log-modal .modal-body').scrollTop = 0;
     },
 
     openLogDetails: function(id) {
@@ -271,7 +238,7 @@ export const logsModule = {
             ['問題描述', record.Problem_Desc || '未填寫'],
             ['處理方式', record.Solution || '尚未填寫處理方式'],
             ['負責人', this.getMemberName(record.Owner_ID || record.Reporter_ID || record.Reporter) || '未指定'],
-            ['結案日期', record.Date_Resolved || '尚未結案']
+            ['結案日期', record.Date_Resolved || (record.Status === 'Closed' ? '未填日期' : '尚未結案')]
         ];
         modal.innerHTML = `<div class="modal-content record-details-dialog"><div class="modal-header"><h3>維修紀錄</h3><button type="button" class="close" aria-label="關閉維修紀錄" onclick="app.closeModal('log-details-modal')">&times;</button></div><div class="modal-body"><p class="form-help">紀錄由管理員維護；如有補充資訊，請聯絡設備負責人。</p><dl class="record-details">${rows.map(([label, value]) => `<div><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}</dl></div><div class="modal-footer"><button type="button" class="btn btn-secondary" onclick="app.closeModal('log-details-modal')">關閉</button></div></div>`;
         document.body.appendChild(modal);
@@ -292,19 +259,24 @@ export const logsModule = {
         );
     },
 
-    // === Log 狀態自動連動 (結案時自動填日期) ===
-    setupLogAutoStatus: function() {
-        const statusSelect = document.getElementById('Log_Status');
-        const dateResolved = document.getElementById('Date_Resolved');
-        if (!statusSelect || !dateResolved) return; // ★ 安全防呆
-        
-        statusSelect.addEventListener('change', function() {
-            if (this.value === 'Closed') {
-                if (!dateResolved.value) dateResolved.value = app.formatDateForInput(new Date());
-            } else {
-                dateResolved.value = '';
-            }
-        });
+    toggleResolutionDate() {
+        const date = document.getElementById('Date_Resolved');
+        date.value = date.value || this.keepUndatedClosure ? '' : this.formatDateForInput(new Date());
+        this.keepUndatedClosure = false;
+        this.syncLogAction();
+    },
+
+    syncLogAction() {
+        const date = document.getElementById('Date_Resolved').value;
+        if (date) this.keepUndatedClosure = false;
+        const closed = Boolean(date || this.keepUndatedClosure);
+        const wasClosed = this.editingLog?.Status === 'Closed';
+        document.getElementById('resolve-today').textContent = closed ? '改為待處理' : '今天結案';
+        document.getElementById('btn-save-l').textContent = closed
+            ? (wasClosed ? '儲存已結案' : '儲存並結案')
+            : (wasClosed ? '重新開案' : this.editingLog ? '儲存進度' : '送出回報');
+        document.querySelector('#log-modal label[for="Date_Resolved"] span').textContent =
+            this.keepUndatedClosure ? '已結案，原紀錄無日期' : closed ? '儲存後為已結案' : '留空為待處理';
     },
 
     // === 儲存維修紀錄 ===
@@ -324,6 +296,19 @@ export const logsModule = {
             payload[key] = el.value;
         });
 
+        const original = this.editingLog;
+        if (document.getElementById('Date_Resolved').validity?.badInput) { alert('請完整填寫結案日期或清空日期'); return; }
+        if (original && Number(original.Urgency) === Number(payload.Urgency)) payload.Urgency = original.Urgency;
+        payload.Status = payload.Date_Resolved || this.keepUndatedClosure ? 'Closed' : 'Open';
+        if (!payload.Date_Reported) { alert('請填寫回報日期'); return; }
+        if (payload.Date_Resolved && (payload.Date_Resolved < payload.Date_Reported ||
+            payload.Date_Resolved > this.formatDateForInput(new Date()))) {
+            alert('結案日期須在回報日至今天之間');
+            return;
+        }
+        if (original?.Status === 'Open' && original.Date_Resolved && payload.Date_Resolved &&
+            !confirm('這筆待處理紀錄原本已有結案日期。確定依日期結案？')) return;
+        if (original?.Status === 'Closed' && payload.Status === 'Open' && !confirm('要將這筆維修重新開案嗎？')) return;
         if (!payload.Instrument_ID) { alert("請選擇儀器"); return; }
         payload.Problem_Desc = String(payload.Problem_Desc || '').trim();
         payload.Solution = String(payload.Solution || '').trim();
@@ -331,59 +316,47 @@ export const logsModule = {
         if (payload.Problem_Desc.length > 2000) { alert("問題描述請控制在 2000 字以內"); return; }
         if (payload.Solution.length > 3000) { alert("解決方案請控制在 3000 字以內"); return; }
 
-        const existing = this.data.logs.find(log =>
-            log.Log_ID === payload.Log_ID || log._id === payload.Log_ID || log.id === payload.Log_ID
-        );
-        const now = new Date().toISOString();
-        payload.Updated_At = now;
-        if (existing?.Created_At) payload.Created_At = existing.Created_At;
-        else if (!existing) payload.Created_At = now;
+        payload.Updated_At = new Date().toISOString();
+        if (!original) payload.Created_At = payload.Updated_At;
 
         const btn = document.getElementById('btn-save-l');
         btn.innerText = "儲存中...";
         btn.disabled = true;
 
         try {
-            await setDoc(doc(db, "logs", payload.Log_ID), payload);
+            await runTransaction(db, async tx => {
+                const ref = doc(db, 'logs', payload.Log_ID);
+                const current = await tx.get(ref);
+                if (current.exists() !== Boolean(original) || (original && ['Updated_At','Status','Date_Resolved','Solution']
+                    .some(key => current.data()[key] !== original[key]))) throw Error('紀錄已變更，請重新開啟核對。');
+                tx.set(ref, payload, { merge: true });
+            });
             this.closeModal('log-modal');
-            this.showNotification("維修紀錄儲存成功", "success");
+            if (this.logFilterStatus !== 'All' && this.logFilterStatus !== payload.Status && !original) {
+                this.setLogFilter(payload.Status);
+            }
+            this.showNotification(payload.Status === 'Closed' ? '已儲存至已結案' : '已儲存至待處理', 'success');
             // 若有需要，可以在此補上 this.renderLogs(); 讓畫面自動更新
         } catch (e) {
             this.showNotification("發生錯誤：" + e.message, 'error');
         } finally {
-            btn.innerText = "儲存";
+            this.syncLogAction();
             btn.disabled = false;
         }
     },
 
-    // === 維修紀錄狀態切換 UI ===
-    setLogFormStatus: function(status) {
-        document.getElementById('Log_Status').value = status;
-        const btnOpen = document.getElementById('btn-log-open');
-        const btnClosed = document.getElementById('btn-log-closed');
-        const dateResolved = document.getElementById('Date_Resolved');
-        
-        if(status === 'Open') {
-            if(btnOpen) btnOpen.classList.add('active-danger');
-            if(btnClosed) btnClosed.classList.remove('active-success');
-            if(dateResolved) dateResolved.value = '';
-        } else {
-            if(btnClosed) btnClosed.classList.add('active-success');
-            if(btnOpen) btnOpen.classList.remove('active-danger');
-            if (dateResolved && !dateResolved.value) dateResolved.value = app.formatDateForInput(new Date());
-        }
+    toggleLogUrgency() {
+        const urgent = document.getElementById('Urgency').value >= 4;
+        this.setUrgency(urgent ? (this.originalUrgency < 4 ? this.originalUrgency : 3)
+            : (this.originalUrgency >= 4 ? this.originalUrgency : 5));
     },
 
-    // === 火焰評分特效 ===
-    setUrgency: function(level) {
+    setUrgency(level) {
         document.getElementById('Urgency').value = level;
-        const fires = document.querySelectorAll('#urgency-rating .ph-fire');
-        fires.forEach((fire, index) => {
-            if (index < level) {
-                fire.style.color = 'var(--danger)'; 
-            } else {
-                fire.style.color = '#e2e8f0'; // 灰色代表未點燃
-            }
-        });
+        const urgent = level >= 4;
+        const button = document.getElementById('urgent-toggle');
+        button.setAttribute('aria-pressed', String(urgent));
+        button.textContent = urgent ? '取消急件' : '標記急件';
+        document.getElementById('urgency-label').textContent = urgent ? '急件' : '一般';
     }
 };

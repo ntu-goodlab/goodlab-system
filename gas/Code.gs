@@ -1,9 +1,11 @@
 /**
  * GOODLAB 排程寄信（Google Apps Script）
  *
+ * 2026-12-13 核准帳號版
  * 僅處理固定排程：
  * - 每週四：值日工作未完成提醒（含未完成順延）
  * - 每週一：Admin 週報（含順延狀態）
+ * - 值日完成通知依週次去重，pending 標記需核對寄件備份後處理。
  *
  * 不提供 doGet/doPost，也不接受前端指定收件者或信件 HTML。
  */
@@ -154,10 +156,10 @@ function testWeeklyAdminReportToMe() {
     const lastSunday = shiftDateKey_(thisMonday, -1);
     const reportBody = '<p style="color:#526075;">報表期間：' + lastMonday + '～' + lastSunday + '</p>'
       + sectionHtml_('1. 值日生狀況', buildDutySummary_(dutyRecords, members, lastMonday, thisMonday))
-      + sectionHtml_('2. 實驗室行事', buildRoutineSummary_(routines, today))
+      + sectionHtml_('2. 實驗室行事', buildRoutineSummary_(routines, thisMonday))
       + sectionHtml_('3. 維修紀錄', buildLogsSummary_(logs, instruments, lastMonday, thisMonday))
       + sectionHtml_('4. 公積金異動', buildAccountingSummary_(accounting, members, lastMonday, thisMonday))
-      + siteLinkHtml_('開啟 GOODLAB');
+      + siteLinkHtml_('查看上週總覽', 'overview', lastMonday);
 
     sendEmail_({
       to: recipient,
@@ -184,11 +186,11 @@ function checkDutyReminder() {
       return;
     }
 
-    const person = members.find(function (member) {
+    const person = approvedRecipients_(members, fetchCollection_('member_access')).find(function (member) {
       return member.Student_ID === record.assigned_to;
     });
-    if (!person || !isDutyRosterMember_(person)) {
-      console.log('本週輪值紀錄指向非在學輪值成員，已停止寄信：' + record.assigned_to);
+    if (!person) {
+      console.log('本週執行者缺少有效核准對應，已停止寄信：' + record.assigned_to);
       return;
     }
     if (!isEmail_(person.Email)) {
@@ -237,7 +239,9 @@ function checkDutyCompletionNotification() {
     const pendingRecords = dutyRecords
       .filter(function (record) {
         if (!record.submitted || candidateWeekIds.indexOf(record._id) === -1) return false;
-        return !properties.getProperty(dutyCompletionPropertyKey_(record._id));
+        const sent = properties.getProperty(dutyCompletionPropertyKey_(record._id));
+        if (sent && sent.indexOf('pending:') === 0) console.warn('請先核對寄件備份及值日通知標記 ' + dutyCompletionPropertyKey_(record._id));
+        return !sent;
       })
       .sort(function (a, b) { return String(a._id).localeCompare(String(b._id)); });
 
@@ -248,11 +252,13 @@ function checkDutyCompletionNotification() {
 
     const senderEmail = Session.getEffectiveUser().getEmail();
     if (!senderEmail) throw new Error('無法取得目前 GAS 帳號 Email。');
-    const studentEmails = getActiveStudentEmails_(members)
+    const studentEmails = getActiveStudentEmails_(approvedRecipients_(members, fetchCollection_('member_access')))
       .filter(function (email) { return email.toLowerCase() !== senderEmail.toLowerCase(); });
     if (!studentEmails.length) throw new Error('找不到 Active 在學成員的有效 Email。');
 
     pendingRecords.forEach(function (record) {
+      const key = dutyCompletionPropertyKey_(record._id);
+      properties.setProperty(key, 'pending:' + new Date().toISOString());
       sendEmail_(buildDutyCompletionMessage_(
         record,
         members,
@@ -375,7 +381,7 @@ function checkWeeklyAdminReport() {
     const instruments = fetchCollection_('instruments');
     const accounting = fetchCollection_('accounting');
 
-    const adminEmails = members
+    const adminEmails = approvedRecipients_(members, fetchCollection_('member_access'))
       .filter(function (member) {
         return member.Role === 'Admin' && member.Status === 'Active' && isEmail_(member.Email);
       })
@@ -389,7 +395,7 @@ function checkWeeklyAdminReport() {
     const lastSunday = shiftDateKey_(thisMonday, -1);
 
     const dutyHtml = buildDutySummary_(dutyRecords, members, lastMonday, thisMonday);
-    const routineHtml = buildRoutineSummary_(routines, today);
+    const routineHtml = buildRoutineSummary_(routines, thisMonday);
     const logsHtml = buildLogsSummary_(logs, instruments, lastMonday, thisMonday);
     const accountingHtml = buildAccountingSummary_(accounting, members, lastMonday, thisMonday);
 
@@ -398,7 +404,7 @@ function checkWeeklyAdminReport() {
       + sectionHtml_('2. 實驗室行事', routineHtml)
       + sectionHtml_('3. 維修紀錄', logsHtml)
       + sectionHtml_('4. 公積金異動', accountingHtml)
-      + siteLinkHtml_('開啟 GOODLAB');
+      + siteLinkHtml_('查看上週總覽', 'overview', lastMonday);
 
     sendEmail_({
       to: adminEmails.join(','),
@@ -485,10 +491,11 @@ function verifyLaunchReadiness() {
   });
   const members = fetchCollection_('members');
   const dutyRoster = getDutyRoster_(members);
+  const approved = approvedRecipients_(members, fetchCollection_('member_access'));
   const dutyRosterWithoutEmail = dutyRoster
-    .filter(function (member) { return !isEmail_(member.Email); })
+    .filter(function (member) { return !approved.some(function (m) { return m.Student_ID === member.Student_ID; }); })
     .map(function (member) { return member.Student_ID; });
-  const activeAdminEmails = members
+  const activeAdminEmails = approved
     .filter(function (member) {
       return member.Role === 'Admin' && member.Status === 'Active' && isEmail_(member.Email);
     })
@@ -522,54 +529,29 @@ function verifyLaunchReadiness() {
 
 function resolveDutyRecordForWeek_(records, weekId, members) {
   const currentRecord = records.find(function (item) { return item._id === weekId; }) || null;
-  if (currentRecord && (
-    currentRecord.submitted
-    || currentRecord.assignment_source === 'admin'
-    || currentRecord.assignment_source === 'substitute'
-    || currentRecord.assignment_source === 'carryover'
-    || hasDutyProgress_(currentRecord)
-  )) {
-    return currentRecord;
-  }
-
+  if (currentRecord) return currentRecord;
+  const roster = getDutyRoster_(members || []);
+  if (!roster.length) return null;
   const previousRecord = records
     .filter(function (item) { return item._id < weekId; })
     .sort(function (a, b) { return String(b._id).localeCompare(String(a._id)); })[0] || null;
-  if (!previousRecord || previousRecord.submitted) {
-    if (currentRecord) return currentRecord;
-    const roster = getDutyRoster_(members || []);
-    const nextMember = previousRecord
-      ? getNextDutyMember_(previousRecord, members || [], records)
-      : roster[0];
-    if (!nextMember) return null;
-    return { _id: weekId, week_start: weekId, scheduled_to: nextMember.Student_ID,
-      assigned_to: nextMember.Student_ID, assignment_source: 'auto', submitted: false };
+  const original = previousRecord && (previousRecord.scheduled_to || previousRecord.assigned_to);
+  const index = roster.findIndex(function (m) { return m.Student_ID === original; });
+  if (index < 0 || previousRecord.submitted || previousRecord.status === 'carried_over') {
+    const next = roster[(index + 1) % roster.length].Student_ID;
+    return { _id: weekId, week_start: weekId, scheduled_to: next,
+      assigned_to: next, assignment_source: 'auto', submitted: false };
   }
-
-  const scheduledTo = previousRecord.scheduled_to || previousRecord.assigned_to;
-  const assignedTo = previousRecord.assigned_to || scheduledTo;
-  return Object.assign({}, currentRecord || {}, {
+  return {
     _id: weekId,
     week_start: weekId,
-    scheduled_to: scheduledTo,
-    assigned_to: assignedTo,
+    scheduled_to: original,
+    assigned_to: original,
     assignment_source: 'carryover',
     carried_from: previousRecord._id,
     carryover_count: Number(previousRecord.carryover_count || 0) + 1,
     submitted: false
-  });
-}
-
-function hasDutyProgress_(record) {
-  if (!record) return false;
-  const cleaning = record.cleaning || {};
-  const supplies = record.supplies || {};
-  return Boolean(
-    String(record.note || '').trim()
-    || record.substitute_pending
-    || Object.keys(cleaning).some(function (key) { return Boolean(cleaning[key]); })
-    || Object.keys(supplies).some(function (key) { return Boolean(supplies[key]); })
-  );
+  };
 }
 
 function buildDutySummary_(records, members, weekId, currentWeekId) {
@@ -578,39 +560,36 @@ function buildDutySummary_(records, members, weekId, currentWeekId) {
 
   const person = members.find(function (member) { return member.Student_ID === record.assigned_to; });
   const name = escapeHtml_(person ? person.Name_Ch : (record.assigned_to || '未指定'));
-  if (record.submitted) return '<p>上週值日生（' + name + '）已完成提交。</p>';
-
-  const currentRecord = resolveDutyRecordForWeek_(records, currentWeekId);
-  const currentPerson = currentRecord
-    ? members.find(function (member) { return member.Student_ID === currentRecord.assigned_to; })
-    : null;
-  const currentName = escapeHtml_(currentPerson
-    ? currentPerson.Name_Ch
-    : (currentRecord && currentRecord.assigned_to) || '未指定');
-
-  if (currentRecord && currentRecord.assignment_source === 'carryover' && currentRecord.carried_from === weekId) {
-    return '<p style="color:#b91c1c;"><strong>上週未完成：</strong>值日生（' + name + '）尚未提交，已順延至本週由 <strong>' + currentName + '</strong> 繼續。</p>';
-  }
-  if (currentRecord && currentRecord.assignment_source === 'admin') {
-    return '<p style="color:#b91c1c;"><strong>上週未完成：</strong>值日生（' + name + '）尚未提交；本週已由 Admin 指定 <strong>' + currentName + '</strong>，因此未自動順延。</p>';
-  }
-  return '<p style="color:#b91c1c;"><strong>待確認：</strong>上週值日生（' + name + '）尚未提交，且目前無法確認本週承接者。</p>';
+  const original = members.find(function (m) { return m.Student_ID === record.scheduled_to; });
+  const originalName = escapeHtml_(original ? original.Name_Ch : record.scheduled_to || record.assigned_to || '未指定');
+  const next = resolveDutyRecordForWeek_(records, currentWeekId, members);
+  const current = next && members.find(function (m) { return m.Student_ID === next.assigned_to; });
+  return '<p>上週原排 ' + originalName + ' · 實際 ' + name + ' · ' + (record.submitted ? '已提交' : '未提交') + '</p>'
+    + (record.note ? '<p>交接留言：' + escapeHtml_(record.note) + '</p>' : '')
+    + buildDutySupplySummaryHtml_(record.supplies || {}).replace('本週叫貨', '上週叫貨')
+    + '<p>本週執行：' + escapeHtml_(current ? current.Name_Ch : (next && next.assigned_to) || '未指定') + '</p>';
 }
 
 function buildRoutineSummary_(routines, today) {
   const soonLimit = shiftDateKey_(today, 7);
   const overdue = routines
-    .filter(function (routine) { return routine.next_due && routine.next_due < today; })
+    .filter(function (routine) { return !routine.completed && routine.next_due && routine.next_due < today; })
     .sort(byNextDue_);
   const soon = routines
     .filter(function (routine) {
-      return routine.next_due && routine.next_due >= today && routine.next_due <= soonLimit;
+      return !routine.completed && routine.next_due && routine.next_due >= today && routine.next_due <= soonLimit;
     })
     .sort(byNextDue_);
 
-  if (!overdue.length && !soon.length) return '<p>未發現逾期或七天內到期項目。</p>';
-
-  let html = '';
+  const start = shiftDateKey_(today, -7);
+  const done = routines.filter(function (r) {
+    const date = reportDate_(r.last_done || r.completed_at);
+    return date >= start && date < today;
+  });
+  let html = '<p>上週完成 ' + done.length + ' 件，逾期 ' + overdue.length + ' 件，七天內到期 ' + soon.length + ' 件。</p>';
+  if (done.length) html += '<h4>上週完成</h4>' + limitedListHtml_(done, function (r) {
+    return escapeHtml_(r.name || '未命名') + ' · ' + escapeHtml_(reportDate_(r.last_done || r.completed_at));
+  });
   if (overdue.length) {
     html += '<h4 style="color:#b91c1c;">已逾期</h4>'
       + limitedListHtml_(overdue, function (routine) {
@@ -626,13 +605,27 @@ function buildRoutineSummary_(routines, today) {
   return html;
 }
 
+function reportDate_(value) {
+  if (!value) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const date = new Date(value);
+  return isNaN(date.getTime()) ? '' : dateKey_(date);
+}
+
 function buildLogsSummary_(logs, instruments, rangeStart, rangeEnd) {
   const recent = logs
     .filter(function (log) {
-      const date = String(log.Date_Reported || '').slice(0, 10);
+      const date = reportDate_(log.Date_Reported);
       return date >= rangeStart && date < rangeEnd;
     })
     .sort(function (a, b) { return String(b.Date_Reported || '').localeCompare(String(a.Date_Reported || '')); });
+  const changed = logs.filter(function (log) {
+    return recent.indexOf(log) < 0 && reportDate_(log.Date_Reported) < rangeEnd &&
+      [log.Updated_At, log.Created_At, log.Date_Resolved].some(function (value) {
+        const day = reportDate_(value);
+        return day >= rangeStart && day < rangeEnd;
+      });
+  });
   const unresolved = logs.filter(function (log) { return log.Status !== 'Closed'; });
   const instrumentNames = {};
   instruments.forEach(function (instrument) {
@@ -640,8 +633,8 @@ function buildLogsSummary_(logs, instruments, rangeStart, rangeEnd) {
     if (instrumentId) instrumentNames[instrumentId] = instrument.Name || instrumentId;
   });
 
-  return '<p>上週新增：<strong>' + recent.length + '</strong> 筆；目前未結案：<strong>' + unresolved.length + '</strong> 筆。</p>'
-    + (recent.length ? limitedListHtml_(recent, function (log) {
+  return '<p>上週新增：<strong>' + recent.length + '</strong> 筆；舊案更新：<strong>' + changed.length + '</strong> 筆；目前未結案：<strong>' + unresolved.length + '</strong> 筆。</p>'
+    + (recent.length || changed.length ? limitedListHtml_(recent.concat(changed), function (log) {
       const instrumentId = String(log.Instrument_ID || '').trim();
       const instrumentName = instrumentNames[instrumentId] || instrumentId || '未指定儀器';
       const isClosed = log.Status === 'Closed';
@@ -654,7 +647,7 @@ function buildLogsSummary_(logs, instruments, rangeStart, rangeEnd) {
           + escapeHtml_(truncate_(log.Solution, 80)) + '</span>'
         : '';
 
-      return '<strong>' + escapeHtml_(instrumentName) + '</strong> '
+      return (changed.indexOf(log) >= 0 ? '舊案更新 · ' : '') + '<strong>' + escapeHtml_(instrumentName) + '</strong> '
         + '<span style="display:inline-block;padding:1px 7px;border-radius:999px;font-size:12px;font-weight:700;'
         + statusStyle + '">' + statusLabel + '</span>'
         + '<br><span>問題：' + escapeHtml_(truncate_(log.Problem_Desc || '未填描述', 80)) + '</span>'
@@ -665,7 +658,7 @@ function buildLogsSummary_(logs, instruments, rangeStart, rangeEnd) {
 function buildAccountingSummary_(accounting, members, rangeStart, rangeEnd) {
   const recent = accounting
     .filter(function (item) {
-      const date = String(item.Created_At || item.Date || '').slice(0, 10);
+      const date = reportDate_(item.Created_At || item.Date);
       return date >= rangeStart && date < rangeEnd;
     })
     .sort(function (a, b) {
@@ -674,7 +667,7 @@ function buildAccountingSummary_(accounting, members, rangeStart, rangeEnd) {
 
   const repayments = accounting
     .filter(function (item) {
-      const date = String(item.Payback_Date || '').slice(0, 10);
+      const date = reportDate_(item.Payback_Date);
       return item.Payer !== 'Fund'
         && (item.Type === 'School' || item.Type === 'Lab')
         && date >= rangeStart
@@ -725,7 +718,7 @@ function buildAccountingSummary_(accounting, members, rangeStart, rangeEnd) {
   if (repayments.length) {
     html += '<h4 style="margin:14px 0 4px;">完成還款</h4>'
       + limitedListHtml_(repayments, function (item) {
-        return escapeHtml_(String(item.Payback_Date || '').slice(0, 10))
+        return escapeHtml_(reportDate_(item.Payback_Date))
           + '｜' + escapeHtml_(payerName(item.Payer))
           + '｜' + formatUnsignedMoney_(Math.abs(Number(item.Amount) || 0))
           + '（' + paybackMethodLabel_(item) + '）';
@@ -925,8 +918,9 @@ function limitedListHtml_(items, renderItem) {
   return html;
 }
 
-function siteLinkHtml_(label, route) {
-  const url = siteUrl_(route);
+function siteLinkHtml_(label, route, week) {
+  let url = siteUrl_(route);
+  if (url && week) url = url.replace('#/', '?week=' + encodeURIComponent(week) + '#/');
   if (!url) return '';
   return '<p><a href="' + escapeHtml_(url) + '" style="display:inline-block;padding:10px 14px;border-radius:8px;background:#1d4ed8;color:#fff;text-decoration:none;">'
     + escapeHtml_(label) + '</a></p>';
@@ -956,6 +950,16 @@ function getRequiredProperty_(key) {
   return value;
 }
 
+function approvedRecipients_(members, entries) {
+  const access = new Map(entries.map(function (a) { return [a._id, a]; }));
+  return members.filter(function (m) {
+    const a = access.get(m.Google_UID);
+    return m.Google_UID && a && m.Status === 'Active' && (m.Role === 'User' || m.Role === 'Admin')
+      && a.student_id === m.Student_ID && (!m._id || m._id === m.Student_ID)
+      && a.role === m.Role && a.email === m.Google_Email && isEmail_(a.email);
+  }).map(function (m) { return Object.assign({}, m, { Email: m.Google_Email }); });
+}
+
 function getActiveStudentEmails_(members) {
   const studentDegrees = ['master', 'phd', 'bachelor', 'undergraduate', 'undergrad'];
   return members
@@ -975,7 +979,7 @@ function getNextDutyMember_(record, members, dutyRecords) {
   const roster = getDutyRoster_(members);
   const nextAssignedTo = nextRecord && (nextRecord.assigned_to || nextRecord.scheduled_to);
   if (nextAssignedTo) {
-    const explicitlyAssigned = roster.find(function (member) { return member.Student_ID === nextAssignedTo; });
+    const explicitlyAssigned = members.find(function (member) { return member.Status === 'Active' && member.Student_ID === nextAssignedTo; });
     if (explicitlyAssigned) return explicitlyAssigned;
   }
 
@@ -984,11 +988,7 @@ function getNextDutyMember_(record, members, dutyRecords) {
   const scheduledTo = record.scheduled_to || record.assigned_to;
   const currentIndex = roster.findIndex(function (member) { return member.Student_ID === scheduledTo; });
   if (currentIndex >= 0) return roster[(currentIndex + 1) % roster.length];
-  return roster.find(function (member) {
-    return String(member.Student_ID).localeCompare(
-      String(scheduledTo || ''), 'en', { numeric: true, sensitivity: 'base' }
-    ) > 0;
-  }) || roster[0];
+  return roster[0];
 }
 
 function isDutyRosterMember_(member) {

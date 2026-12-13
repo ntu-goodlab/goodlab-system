@@ -38,7 +38,7 @@ const app = {
         projects: [], employments: [], access_requests: [], duty_assignments: [], duty_people: [], duty_events: [], duty_rotation: []
     },
     invSortState: { key: 'Property_ID', direction: 'asc' },
-    tempLinkedPropId: null,
+
     currentEditingInstTags: [],
     currentInstIsActive: true,
     tempImportPayloads: [],
@@ -91,8 +91,8 @@ const app = {
             <h3 style="color: var(--primary); border-bottom: 2px solid var(--border-color); padding-bottom: 8px; margin-bottom: 12px;">維修紀錄與除錯知識庫</h3>
             <p style="margin-bottom: 10px;">追蹤設備異常與維護進度，並作為未來交接之技術參考指南。</p>
             <ul style="margin-top: 10px; padding-left: 20px; line-height: 1.6;">
-                <li><strong>報修標準作業：</strong>新增紀錄時，請先選擇「實驗區域」，系統將自動過濾出該區域之設備供您選擇。</li>
-                <li><strong>狀態與緊急度：</strong>緊急度以 1 (最低) 至 5 (最高) 標示；Admin 可直接點擊列表左側之圖示，快速將案件切換為「已結案 (Closed)」。</li>
+                <li>直接選擇儀器，或先依區域縮小範圍。一般報修不必調整優先順序，急件可另外標記。</li>
+                <li>點待處理可補充進度。選結案日期或按「今天結案」，再按「儲存並結案」。</li>
                 <li><strong>知識庫建立：</strong>結案時請詳實填寫「解決方案」，以便未來發生相同異常時可快速檢索處置方式。</li>
             </ul>`,
         'accounting': `
@@ -108,8 +108,8 @@ const app = {
                 <li><strong>自動化防呆：</strong>輸入金額時一律填寫「正數」。系統將依據交易類型 (如：報帳、提款) 自動判斷並計算正負值。</li>
             </ul>`,
         'inventory': `
-            <h3 style="color: var(--primary); border-bottom: 2px solid var(--border-color); padding-bottom: 8px; margin-bottom: 12px;">財產編號清點系統</h3>
-            <p style="margin-bottom: 10px;">學校年度財產盤點與實驗室資產定位的自動化處理中心。</p>
+            <h3 style="color: var(--primary); border-bottom: 2px solid var(--border-color); padding-bottom: 8px; margin-bottom: 12px;">產編</h3>
+            <p style="margin-bottom: 10px;">輸入儀器名稱、編號或型號就能查產編。點儀器名稱回到設備頁，點「詳情」查看位置及備註。</p>
             <ul style="margin-top: 10px; padding-left: 20px; line-height: 1.6;">
                 <li><strong>匯入 Excel 規範與必要欄位：</strong>
                     <br>請直接上傳學校提供之 Excel 原檔。系統會自動略過前 6 行表頭。</li>
@@ -154,7 +154,7 @@ const app = {
             <p>盤點開放時，一般成員可以更新盤點狀態、實驗區域與細項位置。</p>
             <ul><li>紅色代表未盤點，綠色代表已盤點。</li><li>關閉盤點期間仍可搜尋與查看資料，但不能修改。</li><li>儀器與產編的關聯由 Admin 管理。</li></ul>`,
         'instruments': `
-            <p>可依名稱或儀器編號搜尋，並用實驗區域縮小範圍。</p>
+            <p>可依產編、名稱或儀器編號搜尋，點產編查看財產資料。</p>
             <ul><li>綠點代表使用中，紅點代表停用。</li><li>發現設備異常時請直接通知 Admin。</li><li>維修紀錄與問題回報目前由 Admin 維護。</li></ul>`,
         'members': `
             <p>查看實驗室成員的姓名、學號、身分與聯絡資訊。</p>
@@ -187,7 +187,9 @@ const app = {
         if (btn) { btn.innerText = "刪除中..."; btn.disabled = true; }
 
         try {
-            if (collectionName === 'members') {
+            if (collectionName === 'instruments') {
+                await this.deleteUnlinkedInstrument(id);
+            } else if (collectionName === 'members') {
                 await deleteMemberAccess(db, id, this.currentUser?.uid);
             } else {
                 await deleteDoc(doc(db, collectionName, id));
@@ -231,7 +233,12 @@ const app = {
         if (targetPage) targetPage.classList.add('active');
 
         // 桌面版側邊欄 highlight
-        const parentTabId = tabId === 'duty-history' ? 'duty' : tabId;
+        const equipment = ['inventory', 'instruments'].includes(tabId);
+        const modes = document.getElementById('equipment-modes');
+        modes.classList.toggle('hidden', !equipment);
+        modes.querySelectorAll('button').forEach((button, index) =>
+            button.setAttribute('aria-pressed', String(tabId === ['instruments','inventory'][index])));
+        const parentTabId = equipment ? 'instruments' : tabId === 'duty-history' ? 'duty' : tabId;
         document.querySelectorAll('.nav-item').forEach(btn => {
             const isMatch = btn.getAttribute('onclick') && btn.getAttribute('onclick').includes("'" + parentTabId + "'");
             btn.classList.toggle('active', isMatch);
@@ -241,7 +248,11 @@ const app = {
 
         // 手機版底部欄 highlight
         document.querySelectorAll('.mobile-nav-item').forEach(btn => {
-            if (btn.id === 'mobile-more-btn') return; // 「更多」按鈕不參與 highlight
+            if (btn.id === 'mobile-more-btn') {
+                const direct = document.querySelector('.mobile-nav-item[data-nav-tab="' + parentTabId + '"]');
+                btn.classList.toggle('active', direct?.style.display === 'none');
+                return;
+            }
             const isMatch = btn.getAttribute('onclick') && btn.getAttribute('onclick').includes("'" + parentTabId + "'");
             btn.classList.toggle('active', isMatch);
         });
@@ -250,10 +261,10 @@ const app = {
             'welcome': '歡迎',
             'overview': '實驗室總覽',
             'members': '實驗室成員',
-            'instruments': '儀器設備',
+            'instruments': '儀器與產編',
             'logs': '維修紀錄',
             'accounting': '公積金報帳',
-            'inventory': '財產清冊',
+            'inventory': '儀器與產編',
             'duty': '值日生工作',
             'duty-history': '值日生執行紀錄',
             'routine': '實驗室行事',
@@ -302,9 +313,9 @@ const app = {
             duty_rotation: { dataKey: 'duty_rotation', withId: true, onData: () => { this.renderDuty(); this.renderOverview(); } },
             duty_directory: { collectionName: 'member_directory', dataKey: 'duty_people', withId: false, onData: () => this.renderDutyAssistance?.() },
             duty_events: { dataKey: 'duty_events', withId: true, onData: () => { this.renderDutyAssistance?.(); this.renderDutyHistory(); } },
-            instruments: { dataKey: 'instruments', withId: false, onData: () => { this.renderInstruments(); this.renderOverview(); } },
+            instruments: { dataKey: 'instruments', withId: false, onData: () => { this.renderInstruments(); this.renderInventory(); this.renderOverview(); } },
             logs: { dataKey: 'logs', withId: false, onData: () => { this.renderLogs(); this.renderOverview(); } },
-            inventory: { dataKey: 'inventory', withId: false, onData: () => { this.renderInventory(); this.renderOverview(); } },
+            inventory: { dataKey: 'inventory', withId: false, onData: () => { this.renderInventory(); this.renderInstruments(); this.renderOverview(); } },
             duty_records: { dataKey: 'duty_records', withId: true, onData: () => { this.renderDuty(); this.renderDutyHistory(); this.renderOverview(); } },
             accounting: { dataKey: 'accounting', withId: false, onData: () => { this.renderAccounting(); this.calcDashboard(); this.renderOverview(); } },
             routines: { dataKey: 'routines', withId: true, onData: () => { this.renderRoutine(); this.renderOverview(); } },
@@ -373,6 +384,7 @@ const app = {
             }, error => {
                 if (this.realtimeTokens.get(name) !== token) return;
                 this.realtimeLoadState[name] = 'error';
+                document.getElementById('week-detail')?.remove();
                 this.data[item.dataKey] = [];
                 if (name === 'members') this.membersLoaded = false;
                 console.warn(`[GOODLAB] ${name} listener unavailable: ${error.code || error.message}`);
@@ -466,7 +478,7 @@ const app = {
                 if (isOpen && !this.modalReturnFocus.has(modal.id)) {
                     this.modalReturnFocus.set(modal.id, document.activeElement);
                     requestAnimationFrame(() => {
-                        const target = modal.querySelector('input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled])')
+                        const target = modal.querySelector('[data-initial-focus]') || modal.querySelector('input:not([type="hidden"]):not([disabled]):not(#invoice-query), select:not([disabled]), textarea:not([disabled])')
                             || modal.querySelector('button:not([disabled]), [tabindex="0"]');
                         if (target) target.focus();
                     });
@@ -512,7 +524,6 @@ const app = {
         });
         this.setupModalEvents();
         this.setupAutoStatus();
-        this.setupLogAutoStatus();
         this.updateFilterUI();
         this.updateAccFilterUI();
         this.setupAuthListener();

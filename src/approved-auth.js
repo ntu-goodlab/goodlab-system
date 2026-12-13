@@ -17,6 +17,7 @@ export const approvedAuthModule = {
                 this.currentMember = state.member;
                 this.currentRole = state.role;
                 if (priorRole === 'Admin' && state.role !== 'Admin' || state.role === 'Guest') {
+                    document.getElementById('week-detail')?.remove();
                     this.resetEmploymentEditors();
                     this._employmentSaveToken = null;
                     document.querySelectorAll('.modal:not(#bind-modal)').forEach(modal => modal.classList.add('hidden'));
@@ -35,6 +36,7 @@ export const approvedAuthModule = {
         });
         onAuthStateChanged(auth, async user => {
             const current = ++identityEpoch;
+            document.getElementById('week-detail')?.remove();
             this.currentUser = user;
             this._approvedSession.stop();
             this.syncRealtimeListeners('Anonymous');

@@ -1,9 +1,11 @@
+import { assetIndex, matchesAsset } from './asset-search.js';
+import { loadSpreadsheet } from './spreadsheets.js';
 /**
  * GOODLAB — 產編清點模組 (Inventory / Property Management)
  * Phase 4：從 script.js 抽出產編清點、Excel 匯入匯出、關聯作業等邏輯。
  * 所有方法透過 mixin 混入 app 物件，因此使用 this. 存取共享狀態。
  */
-import { db, doc, setDoc, updateDoc, deleteDoc, writeBatch, arrayUnion } from './firebase.js';
+import { db, doc, updateDoc, runTransaction } from './firebase.js';
 import { LOCATIONS } from './constants.js';
 import { UI } from '../shared.js';
 import { generateId, escapeHtml } from './utils.js';
@@ -38,8 +40,10 @@ export const inventoryModule = {
         if (!file) return;
 
         const reader = new FileReader();
-        reader.onload = (e) => {
+        reader.onload = async (e) => {
             try {
+                const XLSX = await loadSpreadsheet('XLSX');
+                if (this.currentRole !== 'Admin') return;
                 const data = new Uint8Array(e.target.result);
                 const workbook = XLSX.read(data, { type: 'array' });
                 const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
@@ -80,7 +84,7 @@ export const inventoryModule = {
     // ================= Excel 兩階段匯入：階段二 (全量同步寫入) =================
 
     confirmImport: async function() {
-        if (this.inventoryImportRunning || this.currentRole !== 'Admin') return;
+        if (this.inventoryImportRunning || this.currentRole !== 'Admin' || !this.checkInvEditPermission()) return;
         if (!this.tempImportPayloads || this.tempImportPayloads.length === 0) return;
         this.inventoryImportRunning = true;
 
@@ -134,7 +138,7 @@ export const inventoryModule = {
     // ================= 權限檢查 =================
 
     checkInvEditPermission: function() {
-        if (this.currentRole === 'Admin') return true; // Admin 永遠可以編輯
+        if (this.currentRole === 'Admin') return !this.data.inventory.find(i => i.Property_ID === '_SETTINGS_')?.resetId;
         if (this.currentRole !== 'User') return false; // Guest 絕對不行
 
         // 去資料庫找我們的全域設定檔 (如果找不到，預設為關閉)
@@ -148,13 +152,13 @@ export const inventoryModule = {
         if (this.currentRole !== 'Admin') return;
 
         const isOpen = targetMode === 'open';
-        let shouldReset = false;
-
-        if (isOpen) {
-            shouldReset = confirm("【開放盤點】\n是否要清空先前的盤點紀錄，重新開始新的一輪？\n\n- 按 [確定]：全部重置為未盤點(紅燈)\n- 按 [取消]：保留現有紅綠燈，僅『重新開放』編輯權限");
-        } else {
-            if (!confirm("確定要關閉盤點嗎？\nUser 的所有編輯權限將被關閉，僅能檢視現有進度。")) return;
-        }
+        if (this.resetRunning || this.inventoryImportRunning) return;
+        const prior = this.data.inventory.find(i => i.Property_ID === '_SETTINGS_');
+        const resume = isOpen && prior?.resetId;
+        const shouldReset = resume || (isOpen && confirm('要重新盤點全部產編嗎？按確定會清除舊勾選，取消則保留。'));
+        if (!confirm(resume ? '上次重設未完成，繼續處理剩餘產編？' : shouldReset ? '確定清除所有盤點勾選並重新開放？'
+            : isOpen ? '保留目前紀錄並開放盤點？' : '確定關閉盤點？')) return;
+        this.resetRunning = true;
 
         const btnOpen = document.getElementById('btn-inv-open');
         const btnClosed = document.getElementById('btn-inv-closed');
@@ -162,40 +166,44 @@ export const inventoryModule = {
         else { btnClosed.innerText = "關閉中..."; btnClosed.disabled = true; }
 
         try {
-            // 1. 將開關狀態寫入隱藏的全域設定檔，所有人的網頁都會即時同步！
-            await setDoc(doc(db, "inventory", "_SETTINGS_"), { 
-                Property_ID: '_SETTINGS_', 
-                IsOpen: isOpen 
-            }, { merge: true });
-
-            // 2. 如果 Admin 選擇重置，把大家變回紅燈
-            if (isOpen && shouldReset) {
-                const batchArray = [];
-                let currentBatch = writeBatch(db);
-                let count = 0;
-
-                this.data.inventory.forEach(item => {
-                    if (item.Property_ID === '_SETTINGS_') return; // 跳過設定檔
-                    
-                    const docRef = doc(db, "inventory", item.Property_ID);
-                    currentBatch.update(docRef, { Status: 'Pending', Checked_By: null });
-                    
-                    count++;
-                    if (count % 400 === 0) {
-                        batchArray.push(currentBatch.commit());
-                        currentBatch = writeBatch(db);
-                    }
+            const settings = doc(db, 'inventory', '_SETTINGS_');
+            if (shouldReset) {
+                if (this.realtimeLoadState.inventory !== 'loaded') throw Error('請等產編載入完成。');
+                const ids = this.data.inventory.filter(i => i.Property_ID !== '_SETTINGS_' &&
+                    (!resume || i.Status !== 'Pending' || i.Checked_By || i.Checked_By_Student_ID)).map(i => i.Property_ID);
+                const resetId = resume || crypto.randomUUID();
+                await runTransaction(db, async tx => {
+                    const current = (await tx.get(settings)).data();
+                    if ((current?.resetId || null) !== (prior?.resetId || null)) throw Error('盤點狀態已變更。');
+                    tx.set(settings, { Property_ID: '_SETTINGS_', IsOpen: false, resetId }, { merge: true });
                 });
-                if (count % 400 !== 0) batchArray.push(currentBatch.commit());
-                await Promise.all(batchArray);
+                for (let i = 0; i < ids.length; i += 400) {
+                    btnOpen.innerText = '剩餘 ' + (ids.length - i);
+                    await runTransaction(db, async tx => {
+                        if ((await tx.get(settings)).data()?.resetId !== resetId) throw Error('盤點設定已變更，重設已停止。');
+                        for (const id of ids.slice(i, i + 400)) {
+                            tx.update(doc(db, 'inventory', id), { Status: 'Pending', Checked_By: null, Checked_By_Student_ID: null });
+                        }
+                    });
+                }
+                await runTransaction(db, async tx => {
+                    if ((await tx.get(settings)).data()?.resetId !== resetId) throw Error('盤點設定已變更，請重新確認。');
+                    tx.update(settings, { IsOpen: true, resetId: null });
+                });
+            } else {
+                await runTransaction(db, async tx => {
+                    if ((await tx.get(settings)).data()?.resetId) throw Error('重設尚未完成，盤點維持關閉。');
+                    tx.set(settings, { Property_ID: '_SETTINGS_', IsOpen: isOpen }, { merge: true });
+                });
             }
-            
             this.showNotification(isOpen ? "盤點已開放，User 已獲得編輯權限。" : "盤點已關閉，User 編輯權限已鎖定。", "success");
         } catch (e) {
             this.showNotification("操作失敗: " + e.message, "error");
         } finally {
+            this.resetRunning = false;
             if (btnOpen) { btnOpen.innerHTML = '<i class="ph ph-lock-open"></i> 開放'; btnOpen.disabled = false; }
             if (btnClosed) { btnClosed.innerHTML = '<i class="ph ph-lock-key"></i> 關閉'; btnClosed.disabled = false; }
+            this.renderInventory();
         }
     },
 
@@ -226,6 +234,7 @@ export const inventoryModule = {
                 const btnOpen = document.getElementById('btn-inv-open');
                 const btnClosed = document.getElementById('btn-inv-closed');
                 if (btnOpen && btnClosed) {
+                    if (!this.resetRunning) btnOpen.innerText = settingsDoc?.resetId ? '繼續重設' : '開放';
                     if (isInventoryOpen) {
                         btnOpen.classList.add('active-success');
                         btnClosed.classList.remove('active-danger');
@@ -237,7 +246,8 @@ export const inventoryModule = {
             }
         }
 
-        const term = document.getElementById('search-inv').value.toLowerCase();
+        const term = document.getElementById('search-inv').value.trim().toLowerCase();
+        const { owners: links } = assetIndex(this.data.inventory, this.data.instruments);
         const statusFilter = this.invFilterStatus || 'All';
         const locFilter = document.getElementById('filter-inv-location') ? document.getElementById('filter-inv-location').value : '';
         const standardLocs = ["多腔體區", "機房", "製程區", "黃光室", "量測區", "辦公區", "頂樓"];
@@ -245,9 +255,8 @@ export const inventoryModule = {
         let filtered = this.data.inventory.filter(item => {
             if (item.Property_ID === '_SETTINGS_') return false; // 隱藏全域設定檔
 
-            const text = (String(item.Property_ID || '') + String(item.Name || '') + String(item.Location || '') + String(item.Personal_Remark || '')).toLowerCase();
-            const matchText = text.includes(term);
-            const matchStatus = statusFilter === 'All' ? true : item.Status === statusFilter;
+            const matchText = matchesAsset(item, links.get(item.Property_ID) || [], term);
+            const matchStatus = statusFilter === 'All' || (item.Status === 'Checked' ? 'Checked' : 'Pending') === statusFilter;
             let matchLoc = true;
             if (locFilter === '其他') matchLoc = item.Location && !standardLocs.includes(item.Location);
             else if (locFilter) matchLoc = item.Location === locFilter;
@@ -288,11 +297,14 @@ export const inventoryModule = {
                 { width: '150px', className: 'inventory-desktop-only', render: row => `<strong style="font-family: monospace;">${escapeHtml(row.Property_ID)}</strong>` },
                 { 
                     render: row => {
-                        const linkedInst = this.data.instruments.find(inst => inst.Linked_Property_IDs && inst.Linked_Property_IDs.includes(row.Property_ID));
+                        const linkedInst = links.get(row.Property_ID)?.[0];
                         let html = `<div class="inventory-item-name">${escapeHtml(row.Name || '未命名')}</div>`;
                         html += `<div class="inventory-mobile-meta"><span><i class="ph ph-tag" aria-hidden="true"></i>${escapeHtml(row.Property_ID)}</span><span><i class="ph ph-map-pin" aria-hidden="true"></i>${escapeHtml(row.Location || '未填區域')}</span></div>`;
                         if (row.Brand || row.Model) html += `<div class="inventory-item-model">${escapeHtml(row.Brand || '')} ${escapeHtml(row.Model || '')}</div>`;
-                        if (linkedInst) html += `<div style="margin-top: 4px;"><span class="inventory-link-badge"><i class="ph ph-link" aria-hidden="true"></i> 已綁定至：${escapeHtml(linkedInst.Name)}</span></div>`;
+                        for (const inst of links.get(row.Property_ID) || []) {
+                            html += this.instrumentJump(inst);
+                        }
+                        if (!linkedInst) html += '<small class="asset-missing">尚未關聯儀器</small>';
                         if (canEdit) html += `<div class="inventory-mobile-actions"><button type="button" class="btn btn-sm btn-secondary" onclick="event.stopPropagation(); app.openInvLocationModal('${row.Property_ID}')"><i class="ph ph-map-pin" aria-hidden="true"></i>區域</button><button type="button" class="btn btn-sm btn-secondary" onclick="event.stopPropagation(); app.openInvRemarkModal('${row.Property_ID}')"><i class="ph ph-note-pencil" aria-hidden="true"></i>細項位置</button></div>`;
                         return html;
                     }
@@ -327,13 +339,13 @@ export const inventoryModule = {
                 { 
                     width: '110px', align: 'center', 
                     render: row => {
-                        const linkedInst = this.data.instruments.find(inst => inst.Linked_Property_IDs && inst.Linked_Property_IDs.includes(row.Property_ID));
-                        const infoBtn = `<button type="button" aria-label="查看${escapeHtml(row.Name || row.Property_ID)}詳細資料" onclick="event.stopPropagation(); app.openInvDetailsModal('${row.Property_ID}')" class="btn btn-sm btn-secondary" title="查看詳細資料" style="padding: 4px 8px;"><i class="ph ph-info" aria-hidden="true"></i></button>`;
-                        const linkBtn = !isAdmin ? '' : linkedInst
-                            ? `<button type="button" onclick="event.stopPropagation(); app.unlinkProperty('${row.Property_ID}', '${linkedInst.Instrument_ID}')" class="btn btn-sm btn-danger" title="解除綁定" style="padding: 4px 8px;"><i class="ph ph-link-break" aria-hidden="true"></i></button>`
-                            : `<button type="button" onclick="event.stopPropagation(); app.openLinkModal('${row.Property_ID}')" class="btn btn-sm btn-primary" title="新增關聯" style="padding: 4px 8px;"><i class="ph ph-link" aria-hidden="true"></i></button>`;
-
-                        return `<div style="display: flex; justify-content: center; gap: 6px;">${infoBtn}${linkBtn}</div>`;
+                        const related = links.get(row.Property_ID) || [];
+                        const prop = escapeHtml(row.Property_ID);
+                        const info = `<button type="button" class="btn btn-sm btn-secondary" data-id="${prop}" onclick="event.stopPropagation();app.openInvDetailsModal(this.dataset.id)">詳情</button>`;
+                        const action = !isAdmin || !canEdit ? '' : related.length
+                            ? related.map(i => `<button type="button" class="btn btn-sm btn-secondary" data-id="${prop}" data-inst="${escapeHtml(i.Instrument_ID)}" onclick="event.stopPropagation();app.unlinkProperty(this.dataset.id,this.dataset.inst)">解除${related.length > 1 ? ' ' + escapeHtml(i.Instrument_ID) : ''}</button>`).join('')
+                            : `<button type="button" class="btn btn-sm btn-primary" data-id="${prop}" onclick="event.stopPropagation();app.openLinkModal(this.dataset.id)">關聯</button>`;
+                        return `<div class="inventory-actions">${info}${action}</div>`;
                     }
                 }
             ],
@@ -356,13 +368,19 @@ export const inventoryModule = {
         const checkedBy = newStatus === 'Checked' ? this.currentUser.uid : null;
         const checkedByStudentId = newStatus === 'Checked' ? (this.currentMember?.Student_ID || '') : null;
         try {
-            await updateDoc(doc(db, "inventory", propId), {
+            await runTransaction(db, async tx => {
+                const settings = (await tx.get(doc(db, 'inventory', '_SETTINGS_'))).data();
+                const ref = doc(db, 'inventory', propId);
+                const row = await tx.get(ref);
+                if (settings?.resetId || row.data()?.Status !== currentStatus) throw Error('盤點狀態已變更，請重新確認。');
+                tx.update(ref, {
                 Status: newStatus,
                 Checked_By: checkedBy,
                 Checked_By_Student_ID: checkedByStudentId,
                 Updated_By_UID: this.currentUser?.uid || '',
                 Updated_By_Student_ID: this.currentMember?.Student_ID || '',
                 Updated_At: new Date().toISOString()
+                });
             });
         } catch (e) { this.showNotification("狀態更新失敗: " + e.message, 'error'); }
     },
@@ -433,9 +451,21 @@ export const inventoryModule = {
 
     // ================= 產編詳細資訊 Modal (唯讀，大家都能點) =================
 
+    instrumentJump(inst) {
+        return `<button class="asset-jump" data-id="${escapeHtml(inst.Instrument_ID)}" onclick="event.stopPropagation();app.showInstrument(this.dataset.id)">${escapeHtml(inst.Name)} · ${escapeHtml(inst.Instrument_ID)} →</button>`;
+    },
+
+    showInstrument(id) {
+        this.closeModal('inv-details-modal');
+        document.getElementById('filter-inst-location').value = '';
+        document.getElementById('search-inst').value = id;
+        this.switchTab('instruments');
+    },
+
     openInvDetailsModal: function(propId) {
         const item = this.data.inventory.find(i => i.Property_ID === propId);
-        if (!item) return;
+        if (!item) return this.showNotification('找不到產編資料，請核對清冊。', 'warning');
+        const linked = this.data.instruments.filter(i => i.Linked_Property_IDs?.includes(propId));
 
         const formatMoney = (num) => num ? new Intl.NumberFormat('zh-TW', { style: 'currency', currency: 'TWD', maximumFractionDigits: 0 }).format(num) : '無紀錄';
         const tbody = document.getElementById('inv-details-tbody');
@@ -450,14 +480,19 @@ export const inventoryModule = {
             <tr style="border-bottom: 1px solid var(--border-color);"><td style="${labelStyle}">取得日期</td><td style="${valueStyle}">${escapeHtml(item.Acquire_Date || '-')}</td></tr>
             <tr style="border-bottom: 1px solid var(--border-color);"><td style="${labelStyle}">使用年限</td><td style="${valueStyle}">${escapeHtml(item.Lifespan ? item.Lifespan + ' 年' : '-')}</td></tr>
             <tr style="border-bottom: 1px solid var(--border-color);"><td style="${labelStyle}">實驗區域</td><td style="${valueStyle} color: var(--primary); font-weight: 600;">${escapeHtml(item.Location || '-')}</td></tr>
+            <tr><td style="${labelStyle}">關聯儀器</td><td>${linked.map(i => this.instrumentJump(i)).join('') || '尚未關聯'}</td></tr>
             <tr><td style="${labelStyle}">細項備註</td><td style="${valueStyle}">${escapeHtml(item.Personal_Remark || '-')}</td></tr>
         `;
-        UI.openModal({ modalId: 'inv-details-modal', title: '財產詳細資訊' });
+        UI.openModal({ modalId: 'inv-details-modal', title: '產編詳細資訊' });
     },
 
     // ================= Excel 匯出 =================
 
-    exportInventoryExcel: function() {
+    exportInventoryExcel: async function() {
+        let XLSX;
+        try { XLSX = await loadSpreadsheet('XLSX'); }
+        catch (error) { return this.showNotification(error.message, 'error'); }
+        if (this.currentRole !== 'Admin') return;
         if (this.data.inventory.length === 0) return;
 
         const exportData = this.data.inventory
@@ -496,6 +531,7 @@ export const inventoryModule = {
     // ================= 產編關聯作業 (綁定新舊儀器) =================
 
     openLinkModal: function(propId) {
+        if (this.currentRole !== 'Admin') return;
         if (!this.checkInvEditPermission()) return;
         const item = this.data.inventory.find(i => i.Property_ID === propId);
         if (!item) return;
@@ -504,6 +540,7 @@ export const inventoryModule = {
         document.getElementById('Link_Prop_Name').innerText = item.Name;
         document.getElementById('Link_Prop_Code').innerText = propId;
         document.getElementById('Link_New_Name').value = item.Name; 
+        document.getElementById('link-search').value = '';
         document.getElementById('Link_Location').value = ''; 
         this.selectLinkMode('existing');
         UI.openModal({ modalId: 'link-modal', title: '產編關聯作業' });
@@ -535,19 +572,15 @@ export const inventoryModule = {
         const loc = document.getElementById('Link_Location').value;
         const select = document.getElementById('Link_Select_Inst');
         
-        if (!loc) {
-            select.innerHTML = '<option value="">請先選擇上方區域...</option>';
-            return;
-        }
-        const availableInsts = this.data.instruments.filter(i => i.Is_Active && i.Location === loc);
-        if (availableInsts.length === 0) {
-            select.innerHTML = '<option value="">此區域目前沒有任何儀器！</option>';
-        } else {
-            select.innerHTML = '<option value="">請選擇儀器...</option>' + availableInsts.map(inst => `<option value="${inst.Instrument_ID}">${inst.Name}</option>`).join('');
-        }
+        const term = document.getElementById('link-search').value.trim().toLowerCase();
+        const matches = this.data.instruments.filter(i => i.Is_Active && (!loc || i.Location === loc)
+            && [i.Name, i.Instrument_ID].join(' ').toLowerCase().includes(term));
+        select.replaceChildren(new Option(matches.length ? '選擇儀器' : '查無符合的儀器', ''));
+        for (const i of matches) select.add(new Option([i.Name, i.Instrument_ID, i.Location].join(' · '), i.Instrument_ID));
     },
 
     submitLinkInst: async function() {
+        if (this.currentRole !== 'Admin') return;
         if (!this.checkInvEditPermission()) {
             this.showNotification("盤點已關閉，無法操作", "warning");
             return;
@@ -556,14 +589,15 @@ export const inventoryModule = {
         const mode = document.getElementById('Link_Mode_Selected').value;
         const loc = document.getElementById('Link_Location').value;
         
-        if (!loc) { this.showNotification("請先選擇實驗室區域！", "warning"); return; }
+        if (mode === 'new' && !loc) { this.showNotification("請先選擇實驗室區域！" , "warning"); return; }
 
         if (mode === 'existing') {
             const instId = document.getElementById('Link_Select_Inst').value;
             if (!instId) { this.showNotification("請選擇要連結的儀器！", "warning"); return; }
             try {
-                await updateDoc(doc(db, "instruments", instId), { Linked_Property_IDs: arrayUnion(propId) });
-                await updateDoc(doc(db, "inventory", propId), { Location: loc });
+                const inst = this.data.instruments.find(i => i.Instrument_ID === instId);
+                if (!inst?.Is_Active) throw Error('請重新選擇使用中的儀器');
+                await this.saveInstrumentLinks(instId, inst, { Linked_Property_IDs: [...new Set([...(inst.Linked_Property_IDs || []), propId])], Location: inst.Location || '' });
                 this.showNotification("成功關聯！", 'success');
                 app.closeModal('link-modal');
                 this.renderInventory(); 
@@ -571,38 +605,29 @@ export const inventoryModule = {
         } else {
             const newName = document.getElementById('Link_New_Name').value.trim();
             if (!newName) { this.showNotification("請輸入名稱！", "warning"); return; }
-            this.tempLinkedPropId = propId; 
-            app.closeModal('link-modal');
-            this.openInstModal(); 
-            
-            setTimeout(() => {
-                const nameInput = document.getElementById('Name') || document.getElementById('Inst_Name'); 
-                const locInput = document.getElementById('Location') || document.getElementById('Inst_Location'); 
-                const idInput = document.getElementById('Instrument_ID') || document.getElementById('Inst_ID');
-                if (nameInput) nameInput.value = newName;
-                if (locInput) locInput.value = loc;
-                if (idInput) idInput.value = this.generateId('INST');
-                this.showNotification("已自動帶入產編、名稱與區域！", "info");
-            }, 150);
+            this.closeModal('link-modal');
+            this.openInstModal();
+            this.currentEditingInstTags = [propId];
+            this.renderModalInstTags();
+            document.querySelector('#inst-modal #Name').value = newName;
+            document.querySelector('#inst-modal #Location').value = loc;
         }
     },
 
     // ================= 解除關聯 =================
 
     unlinkProperty: async function(propId, instId) {
+        if (this.currentRole !== 'Admin') return;
         if (!this.checkInvEditPermission()) {
             this.showNotification("盤點已關閉，無法編輯", "warning");
             return;
         }
-        if (!confirm(`確定要解除產編 [${propId}] 的綁定嗎？\n解除後，該產編將回到「未分配」狀態。`)) return;
+        if (!confirm(`確定要解除產編 [${propId}] 與儀器 [${instId}] 的關聯嗎？\n解除後保留現有位置。`)) return;
 
         try {
             const inst = this.data.instruments.find(i => i.Instrument_ID === instId);
-            if (inst) {
-                const updatedTags = (inst.Linked_Property_IDs || []).filter(id => id !== propId);
-                await updateDoc(doc(db, "instruments", instId), { Linked_Property_IDs: updatedTags });
-            }
-            await updateDoc(doc(db, "inventory", propId), { Location: "" });
+            if (!inst) throw Error('找不到關聯儀器');
+            await this.saveInstrumentLinks(instId, inst, { Linked_Property_IDs: (inst.Linked_Property_IDs || []).filter(pid => pid !== propId) });
             this.showNotification("已成功解除綁定", 'success');
             if (this.currentEditingInstTags && this.currentEditingInstTags.includes(propId)) {
                 this.currentEditingInstTags = this.currentEditingInstTags.filter(id => id !== propId);

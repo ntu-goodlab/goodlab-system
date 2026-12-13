@@ -1,3 +1,4 @@
+import { loadSpreadsheet } from './spreadsheets.js';
 /**
  * GOODLAB — 學生聘僱模組
  *
@@ -1404,10 +1405,10 @@ export const employmentModule = {
     },
 
     exportEmploymentExcel: async function() {
-        if (typeof ExcelJS === 'undefined') {
-            this.showNotification('Excel 匯出元件尚未載入，請重新整理後再試', 'error');
-            return;
-        }
+        let ExcelJS;
+        try { ExcelJS = await loadSpreadsheet('ExcelJS'); }
+        catch (error) { return this.showNotification(error.message, 'error'); }
+        if (this.currentRole !== 'Admin') return;
 
         const exportWindow = buildEmploymentExportWindow(this.empAcademicYear, this.empTerm);
         const exportSemesters = exportWindow.semesters;

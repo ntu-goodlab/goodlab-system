@@ -1,14 +1,59 @@
+import { assetIndex, matchesAsset } from './asset-search.js';
 /**
  * GOODLAB — 儀器管理模組
  * Phase 4：從 script.js 抽出儀器管理相關邏輯。
  * 所有方法透過 mixin 混入 app 物件，因此使用 this. 存取共享狀態。
  */
-import { db, doc, setDoc } from './firebase.js';
+import { db, doc, runTransaction } from './firebase.js';
 import { LOCATIONS } from './constants.js';
 import { generateId, formatDateForInput, escapeHtml } from './utils.js';
 import { UI } from '../shared.js';
 
 export const instrumentsModule = {
+
+    assetLine(item, id, location = '', invoice = false) {
+        const code = escapeHtml(id);
+        const place = item?.Location && item.Location !== location ? ' · ' + escapeHtml(item.Location) : '';
+        const name = escapeHtml(item?.Name || '未填登記名稱');
+        return `<div class="asset-line" onclick="event.stopPropagation()">
+            ${invoice ? `<strong>產編 ${code}</strong>` : `<button type="button" class="asset-jump" data-id="${code}" onclick="app.openInvDetailsModal(this.dataset.id)">產編 ${code}</button>`}
+            <span>登記名稱　${name}${place}</span>
+            ${item?.Name ? `<button type="button" class="asset-copy" data-id="${code}" onclick="app.copyAsset(this)">複製產編與名稱</button>` : ''}
+        </div>`;
+    },
+
+    async copyAsset(button) {
+        const item = this.data.inventory.find(i => i.Property_ID === button.dataset.id);
+        if (!item?.Name || !['User','Admin'].includes(this.currentRole)) return;
+        const text = item.Property_ID + ' ' + item.Name;
+        try {
+            await navigator.clipboard.writeText(text);
+            this.showNotification('已複製產編與登記名稱', 'success');
+        } catch {
+            window.prompt('請手動複製產編與登記名稱', text);
+        }
+    },
+
+    renderInvoiceAssets() {
+        const target = document.querySelector('#invoice-assets > div');
+        const query = document.getElementById('invoice-query').value.trim();
+        target.replaceChildren();
+        if (!query || this.currentRole !== 'Admin') return;
+        const states = [this.realtimeLoadState.inventory, this.realtimeLoadState.instruments];
+        if (!states.every(state => state === 'loaded')) {
+            target.textContent = states.includes('error') ? '設備或產編讀取失敗，請重試。' : '載入中…';
+            return;
+        }
+        const { properties, owners } = assetIndex(this.data.inventory, this.data.instruments);
+        const rows = [];
+        for (const [id, item] of properties) {
+            const linked = owners.get(id) || [];
+            if (!matchesAsset(item, linked, query)) continue;
+            const aliases = linked.map(i => i.Name).join('、');
+            rows.push(`<div>${escapeHtml(aliases || '未關聯儀器')}${this.assetLine(item, id, '', true)}</div>`);
+        }
+        target.innerHTML = rows.join('') || '查無產編，請改用登記名稱、型號或位置查詢。';
+    },
 
     // === 儀器排序切換 ===
     sortInstruments: function(key) {
@@ -26,21 +71,34 @@ export const instrumentsModule = {
         const tbody = document.getElementById('inst-tbody');
         if (!tbody) return;
 
-        // ★ 加入防火牆攔截
-        if (this.currentRole === 'Guest') {
+        const extra = document.getElementById('unlinked-assets');
+        extra.hidden = true;
+        extra.querySelector('div').replaceChildren();
+        this.renderInvoiceAssets();
+        if (!['Admin', 'User'].includes(this.currentRole)) {
             tbody.innerHTML = this.guestGuardHtml;
             return;
         }
-        const term = document.getElementById('search-inst').value.toLowerCase();
+        const term = document.getElementById('search-inst').value.trim().toLowerCase();
+        const { properties, owners } = assetIndex(this.data.inventory, this.data.instruments);
         const locFilter = document.getElementById('filter-inst-location').value;
         const isAdmin = this.currentRole === 'Admin';
         const actionHeader = document.querySelector('.inst-actions-header');
         if (actionHeader) actionHeader.style.display = isAdmin ? '' : 'none';
 
-        let filtered = this.data.instruments.filter(inst => {
-            const matchText = (String(inst.Name || '') + String(inst.Instrument_ID || '')).toLowerCase().includes(term);
-            const matchLoc = (locFilter === "" || inst.Location === locFilter); // ★ 區域過濾判斷
-            return matchText && matchLoc;
+        const unlinked = [...properties.values()].filter(item => !owners.has(item.Property_ID)
+            && (!locFilter || item.Location === locFilter) && matchesAsset(item, [], term));
+        if (unlinked.length) {
+            extra.hidden = false;
+            if (extra.dataset.term !== term) extra.open = Boolean(term);
+            extra.dataset.term = term;
+            extra.querySelector('summary').textContent = '尚未關聯儀器的產編（' + unlinked.length + '）';
+            extra.querySelector('div').innerHTML = unlinked.map(item => this.assetLine(item, item.Property_ID)).join('');
+        }
+        const filtered = this.data.instruments.filter(inst => {
+            const ids = inst.Linked_Property_IDs || [];
+            return (!locFilter || inst.Location === locFilter) && (matchesAsset(null, [inst], term) ||
+                ids.some(id => matchesAsset(properties.get(id) || {Property_ID:id}, [inst], term)));
         });
 
         const sortKey = this.sortState.key;
@@ -67,12 +125,12 @@ export const instrumentsModule = {
                         if (manualUrl) html += `<a class="instrument-manual-link" href="${escapeHtml(manualUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()"><i class="ph ph-book-open" aria-hidden="true"></i>使用手冊<span class="sr-only">：${escapeHtml(row.Name)}，開啟新分頁</span></a>`;
                         html += `<details class="instrument-contact-mobile"><summary>負責人與聯絡資訊</summary><p>負責人：${escapeHtml(this.getMemberName(row.Manager_ID) || '尚未指定')}</p><p>廠商：${escapeHtml(row.Vendor_Info || '尚未填寫')}</p></details>`;
                         if (row.Linked_Property_IDs && row.Linked_Property_IDs.length > 0) {
-                            html += `<div style="margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px;">`;
-                            row.Linked_Property_IDs.forEach(pid => {
-                                html += `<span style="background: #e2e8f0; font-size: 0.7rem; padding: 2px 6px; border-radius: 4px; color: #475569;"><i class="ph ph-tag"></i> ${escapeHtml(pid)}</span>`;
-                            });
-                            html += `</div>`;
-                        }
+                            for (const id of row.Linked_Property_IDs) {
+                                const item = properties.get(id);
+                                html += item ? this.assetLine(item, id, row.Location)
+                                    : `<small class="asset-missing">產編 ${escapeHtml(id)} · 清冊無對應資料</small>`;
+                            }
+                        } else html += '<small class="asset-missing">尚未關聯產編</small>';
                         return html;
                     }
                 },
@@ -88,10 +146,8 @@ export const instrumentsModule = {
             containerId: 'inst-tbody',
             data: filtered,
             columns,
-            emptyMessage: "查無符合的儀器資料",
-            // 一般成員不會載入完整維修紀錄；只有 Admin 才能展開歷史，
-            // 避免把「未載入」誤顯示成「沒有維修紀錄」。
-            onRowClick: isAdmin ? ((rowData, tr) => this.toggleInstLogs(rowData, tr)) : null
+            emptyMessage: unlinked.length ? "未找到儀器，下方有未關聯的產編。" : "查無符合的儀器資料",
+            onRowClick: (rowData, tr) => this.toggleInstLogs(rowData, tr)
         });
     },
 
@@ -173,26 +229,85 @@ export const instrumentsModule = {
 
             return `
             <div class="inv-tag">
-                <span class="inv-tag-name">${propName}</span>
-                <span class="inv-tag-id">${pid}</span>
-                <i class="inv-tag-remove ph ph-x" onclick="app.removeModalInstTag('${pid}')"></i>
+                <span class="inv-tag-name">${escapeHtml(propName)}</span>
+                <span class="inv-tag-id">${escapeHtml(pid)}</span>
+                <button type="button" aria-label="解除關聯" class="inv-tag-remove ph ph-x" data-id="${escapeHtml(pid)}" onclick="app.removeModalInstTag(this.dataset.id)"></button>
             </div>`;
         }).join('');
     },
 
-    removeModalInstTag: function(pid) {
-        const instId = document.getElementById('Instrument_ID').value;
-        // 如果是「新增儀器」狀態 (尚未存入資料庫)，只需從記憶體中移除
-        if (!instId || instId.startsWith('INST_')) {
-            const existingInst = this.data.instruments.find(i => i.Instrument_ID === instId);
-            if (!existingInst) {
-                this.currentEditingInstTags = this.currentEditingInstTags.filter(id => id !== pid);
+    removeModalInstTag(pid) {
+        this.currentEditingInstTags = this.currentEditingInstTags.filter(id => id !== pid);
+        this.renderModalInstTags();
+    },
+
+    findPropertyTags(value) {
+        const results = document.getElementById('property-results');
+        results.replaceChildren();
+        const term = value.trim().toLowerCase();
+        if (!term) return;
+        const linked = new Set(this.data.instruments.filter(i => i.Instrument_ID !== this.editingInstrument?.Instrument_ID).flatMap(i => i.Linked_Property_IDs || []));
+        const matches = this.data.inventory.filter(item => item.Property_ID !== '_SETTINGS_' &&
+            [item.Property_ID, item.Name, item.Model].join(' ').toLowerCase().includes(term));
+        for (const item of matches.slice(0, 10)) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'asset-jump';
+            button.disabled = linked.has(item.Property_ID) || this.currentEditingInstTags.includes(item.Property_ID);
+            button.textContent = [item.Property_ID, item.Name, item.Location, button.disabled ? '已關聯' : '加入'].filter(Boolean).join(' · ');
+            button.onclick = () => {
+                this.currentEditingInstTags.push(item.Property_ID);
                 this.renderModalInstTags();
-                return;
-            }
+                document.getElementById('property-picker').value = '';
+                results.replaceChildren();
+            };
+            results.append(button);
         }
-        // 如果是編輯既有儀器，則呼叫強大的解綁引擎
-        this.unlinkProperty(pid, instId);
+        if (!matches.length) results.textContent = '找不到符合的產編';
+    },
+
+    async deleteUnlinkedInstrument(id) {
+        await runTransaction(db, async tx => {
+            const ref = doc(db, 'instruments', id);
+            const snapshot = await tx.get(ref);
+            if (snapshot.data()?.Linked_Property_IDs?.length) throw Error('請先解除產編關聯並儲存，或將儀器設為停用。');
+            tx.delete(ref);
+        });
+    },
+
+    async saveInstrumentLinks(id, original, payload) {
+        const before = original?.Linked_Property_IDs || [];
+        const after = payload.Linked_Property_IDs;
+        const added = after.filter(pid => !before.includes(pid));
+        const removed = before.filter(pid => !after.includes(pid));
+        if (added.some(pid => this.data.instruments.some(i => i.Instrument_ID !== id && i.Linked_Property_IDs?.includes(pid)))) {
+            throw Error('產編已關聯其他儀器，請先解除原關聯。');
+        }
+        await runTransaction(db, async tx => {
+            const ref = doc(db, 'instruments', id);
+            const current = await tx.get(ref);
+            const saved = current.data();
+            if (current.exists() !== Boolean(original) || JSON.stringify(saved?.Linked_Property_IDs || []) !== JSON.stringify(before)
+                || saved?.Location !== original?.Location) throw Error('儀器或關聯已變更，請重新開啟。');
+            const updates = [];
+            for (const pid of [...added, ...removed]) {
+                const property = doc(db, 'inventory', pid);
+                const row = await tx.get(property);
+                if (!row.exists() && removed.includes(pid)) continue;
+                if (!row.exists()) throw Error('查無產編 ' + pid);
+                const owner = row.data().Linked_Instrument_ID;
+                if (owner && owner !== id) {
+                    if (removed.includes(pid)) continue;
+                    throw Error('產編已由其他儀器使用，請重新查詢。');
+                }
+                const link = added.includes(pid);
+                const change = { Linked_Instrument_ID: link ? id : null };
+                if (link && !row.data().Location && payload.Location) change.Location = payload.Location;
+                updates.push([property, change]);
+            }
+            for (const [property, change] of updates) tx.update(property, change);
+            tx.set(ref, payload, { merge: true });
+        });
     },
 
     // === 儀器狀態專用控制函式 ===
@@ -235,6 +350,8 @@ export const instrumentsModule = {
             return;
         }
         
+        this.editingInstrument = inst;
+        document.getElementById('property-results').replaceChildren();
         this.fillMemberSelect('Manager_ID', inst?.Manager_ID || '');
         const locSelect = modal.querySelector('#Location');
         // ★ Phase 2：改用 constants.js 的 LOCATIONS 常數，不再動態從資料建構
@@ -282,7 +399,7 @@ export const instrumentsModule = {
 
         // 抓取其他表單內容，略過 Property_ID、Instrument_ID 和 Is_Active（Is_Active 改用狀態變數）
         document.querySelectorAll('#inst-modal input, #inst-modal select').forEach(el => {
-            if (el.id && el.id !== 'Property_ID' && el.id !== 'Instrument_ID' && el.id !== 'Is_Active') {
+            if (el.id && el.id !== 'property-picker' && el.id !== 'Property_ID' && el.id !== 'Instrument_ID' && el.id !== 'Is_Active') {
                 payload[el.id] = el.value;
             }
         });
@@ -292,19 +409,12 @@ export const instrumentsModule = {
         // 寫入我們編輯好的標籤陣列
         payload.Linked_Property_IDs = this.currentEditingInstTags;
 
-        // 如果是從產編盤點按「下一步」帶過來的，一併加入陣列
-        if (this.tempLinkedPropId && !payload.Linked_Property_IDs.includes(this.tempLinkedPropId)) {
-            payload.Linked_Property_IDs.push(this.tempLinkedPropId);
-        }
-
         const btn = document.getElementById('btn-save-i');
         btn.innerText = "儲存中...";
         btn.disabled = true;
 
         try {
-            // ★ 修復：使用絕對存在的 id 變數作為文件路徑
-            await setDoc(doc(db, "instruments", id), payload);
-            this.tempLinkedPropId = null;
+            await this.saveInstrumentLinks(id, this.editingInstrument, payload);
             this.currentEditingInstTags = [];
             
             this.closeModal('inst-modal');

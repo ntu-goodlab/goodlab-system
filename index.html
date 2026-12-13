@@ -3,23 +3,22 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="theme-color" content="#172033">
+    <meta name="theme-color" content="#102b40">
     <title>GOODLAB 實驗室管理系統</title>
-    <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml">
-    <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png">
-    <link rel="icon" href="/favicon.ico" sizes="any">
-    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+    <link rel="icon" href="/icons/favicon.svg?v=2" type="image/svg+xml">
+    <link rel="icon" href="/icons/favicon-32.png?v=2" sizes="32x32" type="image/png">
+    <link rel="icon" href="/favicon.ico?v=2" sizes="any">
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=2">
     <link rel="manifest" href="/site.webmanifest">
     <link rel="stylesheet" href="style.css">
-    <script src="https://unpkg.com/@phosphor-icons/web"></script>
-    <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+    <script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
 </head>
 <body>
     <button class="skip-link" type="button" onclick="document.getElementById('main-content').focus()">跳到主要內容</button>
     <div class="app-layout">
         <aside class="sidebar">
             <div class="sidebar-header">
+                <img class="brand-symbol" src="/icons/favicon.svg" width="42" height="42" alt="">
                 <span class="brand-mark">GOODLAB</span>
                 <span class="brand-subtitle">實驗室管理系統</span>
             </div>
@@ -29,13 +28,13 @@
                 <button id="nav-btn-logs" class="nav-item" onclick="app.switchTab('logs')"><i class="ph ph-wrench"></i> 維修紀錄</button>
                 <button id="nav-btn-routine" class="nav-item" onclick="app.switchTab('routine')"><i class="ph ph-calendar-dots" aria-hidden="true"></i> 實驗室行事</button>
                 <button id="nav-btn-duty" class="nav-item" onclick="app.switchTab('duty')"><i class="ph ph-broom"></i> 值日生</button>
-                <button id="nav-btn-inventory" class="nav-item" onclick="app.switchTab('inventory')"><i class="ph ph-list-checks"></i> 財產清冊</button>
+                <div class="nav-group-label">設備管理</div>
+                <button id="nav-btn-instruments" class="nav-item" onclick="app.switchTab('instruments')"><i class="ph ph-microscope"></i> 儀器與產編</button>
 
                 <div class="nav-group-label" style="margin-top: 8px;">行政資源</div>
                 <button id="nav-btn-accounting" class="nav-item" onclick="app.switchTab('accounting')"><i class="ph ph-currency-circle-dollar"></i> 公積金報帳</button>
                 <button id="nav-btn-members" class="nav-item active" onclick="app.switchTab('members')"><i class="ph ph-users"></i> 實驗室成員</button>
                 <button id="nav-btn-employment" class="nav-item" onclick="app.switchTab('employment')"><i class="ph ph-graduation-cap"></i> 學生聘僱</button>
-                <button id="nav-btn-instruments" class="nav-item" onclick="app.switchTab('instruments')"><i class="ph ph-microscope"></i> 儀器設備</button>
             </nav>
         </aside>
 
@@ -66,7 +65,7 @@
                     <div class="welcome-shell">
                         <div class="welcome-copy">
                             <h2 id="welcome-title">GOODLAB 實驗室管理系統</h2>
-                            <p>登入後即可依權限查看值日工作、維修紀錄、儀器狀態、財產盤點與行政資料。</p>
+                            <p>登入後即可依權限查看值日工作、維修紀錄、儀器狀態、產編與行政資料。</p>
                             <button class="btn btn-primary btn-lg" onclick="app.login()">
                                 <i class="ph ph-google-logo" aria-hidden="true"></i>
                                 使用 Google 帳號登入
@@ -87,10 +86,14 @@
                     <div id="member-list" class="member-directory" aria-live="polite"></div>
                 </section>
 
+                <div id="equipment-modes" class="hidden" role="group" aria-label="儀器與產編">
+                    <button type="button" onclick="app.switchTab('instruments')">設備查詢</button>
+                    <button type="button" onclick="app.switchTab('inventory')">年度盤點</button>
+                </div>
                 <section id="page-instruments" class="page-section">
                     <div class="action-bar">
                         <div class="filters">
-                            <input type="text" id="search-inst" aria-label="搜尋儀器名稱" placeholder="搜尋儀器名稱..." oninput="app.renderInstruments()">
+                            <input type="text" id="search-inst" aria-label="搜尋儀器、產編、型號或位置" placeholder="俗稱、登記名稱、產編或型號" oninput="app.renderInstruments()">
                             <select id="filter-inst-location" aria-label="依實驗區域篩選儀器" onchange="app.renderInstruments()">
                                 <option value="">所有區域</option>
                                 <option value="多腔體區">多腔體區</option>
@@ -119,6 +122,9 @@
                             <tbody id="inst-tbody"></tbody>
                         </table>
                     </div>
+                    <details id="unlinked-assets" class="asset-results" hidden>
+                        <summary></summary><div></div>
+                    </details>
                 </section>
 
                 <section id="page-logs" class="page-section">
@@ -139,7 +145,7 @@
                             <thead>
                                 <tr>
                                     <th scope="col" class="log-status-cell">狀態</th>
-                                    <th scope="col" class="log-urgency-cell">緊急度</th>
+                                    <th scope="col" class="log-urgency-cell">優先</th>
                                     <th scope="col" class="log-report-cell">回報日期／人員</th>
                                     <th scope="col" class="log-instrument-cell">儀器名稱</th>
                                     <th scope="col" class="log-problem-cell">問題描述</th>
@@ -213,7 +219,10 @@
                 <section id="page-inventory" class="page-section">
                     <div class="inventory-toolbar">
                         <div class="inventory-filters">
-                            <input type="text" id="search-inv" aria-label="搜尋財產編號或名稱" placeholder="搜尋編號、名稱或位置" oninput="app.renderInventory()" style="width:200px;">
+                            <input type="text" id="search-inv" aria-label="搜尋產編、儀器、型號或位置" placeholder="產編、儀器、型號或位置" oninput="app.renderInventory()" style="width:200px;">
+                            <select aria-label="盤點狀態" onchange="app.setInvFilter(this.value)">
+                                <option value="All">全部狀態</option><option value="Pending">未盤點</option><option value="Checked">已盤點</option>
+                            </select>
                             <select id="filter-inv-location" aria-label="依實驗區域篩選財產" onchange="app.renderInventory()" style="width: 150px;">
                                 <option value="">所有區域</option>
                                 <option value="多腔體區">多腔體區</option>
@@ -319,15 +328,14 @@
         <!-- 手機底部導覽列：依權限自動顯示，超過 5 個時才使用「更多」 -->
         <nav class="mobile-nav" aria-label="主要功能">
             <button class="mobile-nav-item" data-nav-tab="overview" onclick="app.switchTab('overview')"><i class="ph ph-squares-four" aria-hidden="true"></i> <span>總覽</span></button>
-            <button class="mobile-nav-item" data-nav-tab="instruments" onclick="app.switchTab('instruments')"><i class="ph ph-microscope" aria-hidden="true"></i> <span>儀器</span></button>
-            <button class="mobile-nav-item" data-nav-tab="duty" onclick="app.switchTab('duty')"><i class="ph ph-broom" aria-hidden="true"></i> <span>值日</span></button>
-            <button class="mobile-nav-item" data-nav-tab="inventory" onclick="app.switchTab('inventory')"><i class="ph ph-list-checks" aria-hidden="true"></i> <span>財產</span></button>
-            <button class="mobile-nav-item" data-nav-tab="members" onclick="app.switchTab('members')"><i class="ph ph-users" aria-hidden="true"></i> <span>成員</span></button>
+            <button class="mobile-nav-item" data-nav-tab="duty" onclick="app.switchTab('duty')"><i class="ph ph-broom" aria-hidden="true"></i> <span>值日生</span></button>
+            <button class="mobile-nav-item" data-nav-tab="accounting" onclick="app.switchTab('accounting')"><i class="ph ph-currency-circle-dollar" aria-hidden="true"></i> <span>報帳</span></button>
             <button class="mobile-nav-item" data-nav-tab="logs" onclick="app.switchTab('logs')"><i class="ph ph-wrench" aria-hidden="true"></i> <span>維修</span></button>
+            <button class="mobile-nav-item" data-nav-tab="instruments" onclick="app.switchTab('instruments')"><i class="ph ph-microscope" aria-hidden="true"></i> <span>儀器</span></button>
+            <button class="mobile-nav-item" data-nav-tab="members" onclick="app.switchTab('members')"><i class="ph ph-users" aria-hidden="true"></i> <span>成員</span></button>
             <button class="mobile-nav-item" data-nav-tab="routine" onclick="app.switchTab('routine')"><i class="ph ph-calendar-dots" aria-hidden="true"></i> <span>行事</span></button>
-            <button class="mobile-nav-item" data-nav-tab="accounting" onclick="app.switchTab('accounting')"><i class="ph ph-currency-circle-dollar" aria-hidden="true"></i> <span>帳務</span></button>
             <button class="mobile-nav-item" data-nav-tab="employment" onclick="app.switchTab('employment')"><i class="ph ph-graduation-cap" aria-hidden="true"></i> <span>聘僱</span></button>
-            <button class="mobile-nav-item" id="mobile-more-btn" onclick="app.toggleMobileMore()" aria-expanded="false" aria-controls="mobile-more-drawer"><i class="ph ph-dots-three-outline" aria-hidden="true"></i> <span>更多</span></button>
+            <button class="mobile-nav-item" id="mobile-more-btn" onclick="app.toggleMobileMore()" aria-expanded="false" aria-controls="mobile-more-drawer"><i class="ph ph-dots-three-outline" aria-hidden="true"></i> <span>其他</span></button>
         </nav>
 
         <!-- 手機版「更多」抽屜選單 -->
@@ -341,14 +349,13 @@
                     <button data-nav-tab="logs" onclick="app.switchTab('logs'); app.toggleMobileMore()" class="mobile-drawer-item"><i class="ph ph-wrench"></i> 維修紀錄</button>
                     <button data-nav-tab="routine" onclick="app.switchTab('routine'); app.toggleMobileMore()" class="mobile-drawer-item"><i class="ph ph-calendar-dots" aria-hidden="true"></i> 實驗室行事</button>
                     <button data-nav-tab="duty" onclick="app.switchTab('duty'); app.toggleMobileMore()" class="mobile-drawer-item"><i class="ph ph-broom"></i> 值日生</button>
-                    <button data-nav-tab="inventory" onclick="app.switchTab('inventory'); app.toggleMobileMore()" class="mobile-drawer-item"><i class="ph ph-list-checks"></i> 財產盤點</button>
+                    <button data-nav-tab="instruments" onclick="app.switchTab('instruments'); app.toggleMobileMore()" class="mobile-drawer-item"><i class="ph ph-microscope"></i> 儀器與產編</button>
                 </div>
                 <div class="mobile-drawer-group">
                     <div class="mobile-drawer-group-label"><i class="ph ph-briefcase" aria-hidden="true"></i> 行政資源</div>
                     <button data-nav-tab="accounting" onclick="app.switchTab('accounting'); app.toggleMobileMore()" class="mobile-drawer-item"><i class="ph ph-currency-circle-dollar"></i> 公積金報帳</button>
                     <button data-nav-tab="members" onclick="app.switchTab('members'); app.toggleMobileMore()" class="mobile-drawer-item"><i class="ph ph-users"></i> 實驗室成員</button>
                     <button data-nav-tab="employment" onclick="app.switchTab('employment'); app.toggleMobileMore()" class="mobile-drawer-item"><i class="ph ph-graduation-cap"></i> 學生聘僱</button>
-                    <button data-nav-tab="instruments" onclick="app.switchTab('instruments'); app.toggleMobileMore()" class="mobile-drawer-item"><i class="ph ph-microscope"></i> 儀器設備</button>
                 </div>
             </div>
         </div>
@@ -503,6 +510,8 @@
                 </div>
                 <div class="inst-tags-right">
                     <label style="display:block; margin-bottom:10px; font-weight:600;"><i class="ph ph-tag"></i> 關聯財產編號</label>
+                    <input type="search" id="property-picker" aria-label="搜尋可關聯產編" placeholder="輸入產編或名稱加入" oninput="app.findPropertyTags(this.value)">
+                    <div id="property-results"></div>
                     <div id="Modal_Linked_Tags" style="display:flex; flex-direction:column; gap:10px; min-height:100px;"></div>
                 </div>
             </div>
@@ -519,35 +528,28 @@
             <div class="modal-header"><h3 id="l-modal-title">設備維修回報</h3><span class="close" onclick="app.closeModal('log-modal')">&times;</span></div>
             <div class="modal-body">
                 <input type="hidden" id="Log_ID">
-                
-                <div class="form-group">
-                    <label>處理狀態</label>
-                    <input type="hidden" id="Log_Status">
-                    <div class="filter-group">
-                        <button type="button" class="btn-filter filter-chip" id="btn-log-open" onclick="app.setLogFormStatus('Open')" style="flex:1;">待處理</button>
-                        <button type="button" class="btn-filter filter-chip" id="btn-log-closed" onclick="app.setLogFormStatus('Closed')" style="flex:1;">已結案</button>
-                    </div>
+                <div class="log-pair">
+                    <div class="form-group"><label for="Log_Location_Filter">區域篩選</label><select id="Log_Location_Filter" onchange="app.filterLogInstruments()"></select></div>
+                    <div class="form-group"><label for="Log_Instrument_ID">故障儀器</label><select id="Log_Instrument_ID"></select></div>
                 </div>
-
-                <div class="form-group">
-                    <label>緊急程度 (點擊火焰)</label>
+                <div class="form-group"><label for="Problem_Desc">問題描述</label><textarea id="Problem_Desc" rows="3" maxlength="2000"></textarea></div>
+                <div class="form-group log-priority">
                     <input type="hidden" id="Urgency">
-                    <div id="urgency-rating" style="display: flex; gap: 6px; font-size: 1.8rem; cursor: pointer;">
-                        <i class="ph-fill ph-fire" onclick="app.setUrgency(1)"></i>
-                        <i class="ph-fill ph-fire" onclick="app.setUrgency(2)"></i>
-                        <i class="ph-fill ph-fire" onclick="app.setUrgency(3)"></i>
-                        <i class="ph-fill ph-fire" onclick="app.setUrgency(4)"></i>
-                        <i class="ph-fill ph-fire" onclick="app.setUrgency(5)"></i>
+                    <button type="button" id="urgent-toggle" onclick="app.toggleLogUrgency()" aria-pressed="false">標記急件</button>
+                    <span id="urgency-label"></span>
+                </div>
+                <div class="log-pair">
+                    <div class="form-group"><label for="Date_Reported">回報日期</label><input type="date" id="Date_Reported"></div>
+                    <div class="form-group"><label for="Owner_ID">回報人</label><select id="Owner_ID"></select></div>
+                </div>
+                <div class="form-group"><label for="Solution">處理進度或解決方案</label><textarea id="Solution" rows="3" maxlength="3000" placeholder="可先記錄進度，修復後再結案"></textarea></div>
+                <div class="form-group">
+                    <label for="Date_Resolved">結案日期 <span>留空為待處理</span></label>
+                    <div class="log-resolution">
+                        <input type="date" id="Date_Resolved" oninput="app.syncLogAction()">
+                        <button type="button" class="btn btn-secondary" id="resolve-today" onclick="app.toggleResolutionDate()">今天結案</button>
                     </div>
                 </div>
-
-                <div class="form-group"><label>回報日期</label><input type="date" id="Date_Reported"></div>
-                <div class="form-group"><label>回報人</label><select id="Owner_ID"></select></div>
-                <div class="form-group"><label>實驗區域 (幫助過濾儀器)</label><select id="Log_Location_Filter" onchange="app.filterLogInstruments()"></select></div>
-                <div class="form-group"><label>發生故障儀器</label><select id="Log_Instrument_ID"></select></div>
-                <div class="form-group"><label>問題詳細描述</label><textarea id="Problem_Desc" rows="3" maxlength="2000"></textarea></div>
-                <div class="form-group"><label>結案解決方案</label><textarea id="Solution" rows="2" maxlength="3000"></textarea></div>
-                <div class="form-group"><label>結案日期</label><input type="date" id="Date_Resolved"></div>
             </div>
             <div class="modal-footer">
                 <button onclick="app.deleteRecord('logs', document.getElementById('Log_ID').value, 'log-modal')" class="btn btn-danger hidden" id="btn-del-l" style="margin-right: auto;">刪除</button>
@@ -564,6 +566,11 @@
                 <input type="hidden" id="Txn_ID">
                 <div class="form-group"><label>日期</label><input type="date" id="Acc_Date"></div>
                 <div class="form-group"><label>類型</label><select id="Acc_Type" onchange="app.handleAccTypeChange()"><option value="School">報帳 (School)</option><option value="Lab">內帳 (Lab)</option><option value="Income">老師匯入 (Income)</option><option value="Withdraw">提款 (Withdraw)</option></select></div>
+                <details id="invoice-assets" class="asset-results">
+                    <summary>查維修產編與登記名稱</summary>
+                    <input type="search" id="invoice-query" aria-label="查維修產編" placeholder="輸入儀器俗稱、登記名稱或產編" oninput="app.renderInvoiceAssets()">
+                    <div aria-live="polite"></div>
+                </details>
                 <div class="form-group"><label>項目名稱</label><input type="text" id="Acc_Description"></div>
                 <div class="form-group"><label>金額</label><input type="number" id="Acc_Amount"></div>
                 <div class="form-group"><label>代墊人</label><select id="Acc_Payer" onchange="app.handleAccPayerChange()"></select></div>
@@ -693,9 +700,9 @@
                 </div>
 
                 <div class="form-group">
-                    <label>實驗區域 (必選)</label>
+                    <label for="Link_Location">實驗區域（建立新機台時必選）</label>
                     <select id="Link_Location" onchange="app.onLinkLocationChange()">
-                        <option value="">請選擇區域...</option>
+                        <option value="">全部區域</option>
                         <option value="多腔體區">多腔體區</option>
                         <option value="機房">機房</option>
                         <option value="製程區">製程區</option>
@@ -709,6 +716,7 @@
 
                 <div id="link-existing-section" class="form-group">
                     <label>選擇目標儀器</label>
+                    <input type="search" id="link-search" aria-label="搜尋儀器" placeholder="輸入儀器名稱或編號" oninput="app.onLinkLocationChange()">
                     <select id="Link_Select_Inst">
                         <option value="">請先選擇上方區域...</option>
                     </select>

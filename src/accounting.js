@@ -2,8 +2,8 @@
  * GOODLAB — 公積金管理模組 (Accounting)
  * Phase 4：從 script.js 抽出所有公積金報帳相關邏輯。
  */
-import { db, doc, setDoc, updateDoc } from './firebase.js';
-import { generateId, formatDateForInput, getMemberName } from './utils.js';
+import { db, doc, runTransaction } from './firebase.js';
+import { escapeHtml, generateId, formatDateForInput, getMemberName } from './utils.js';
 import { showNotification, closeModal, fillPayerSelect } from './ui.js';
 import {
     calculateAccountingSummary,
@@ -124,8 +124,8 @@ export const accountingModule = {
         if (filtered.length === 0) { tbody.innerHTML = '<tr><td colspan="8" class="empty">查無紀錄</td></tr>'; return; }
 
         tbody.innerHTML = filtered.map(acc => {
-            const payerName = getMemberName(this.data.members, acc.Payer);
-            const description = cleanAccountingDescription(acc.Description);
+            const payerName = escapeHtml(getMemberName(this.data.members, acc.Payer));
+            const description = escapeHtml(cleanAccountingDescription(acc.Description));
             const amt = parseFloat(acc.Amount);
             const isFund = acc.Payer === 'Fund';
             let statusIcon = '<i class="ph-fill ph-circle" style="color: var(--success); font-size:1.2rem;"></i>'; 
@@ -142,11 +142,12 @@ export const accountingModule = {
             const showRecharge = (acc.Type !== 'School') ? '<span class="date-empty">-</span>' : dateRecharge;
 
             return `
-            <tr onclick="app.openAccModal('${acc.Txn_ID}')" style="cursor:pointer">
+            <tr data-id="${escapeHtml(acc.Txn_ID)}" onclick="app.openAccModal(this.dataset.id)" style="cursor:pointer">
                 <td style="text-align:center; font-size:1.2rem;">${statusIcon}</td>
                 <td>${formatDateForInput(acc.Date).substring(5)}</td> <td>
                     <div class="mobile-truncate" title="${description}">${description}</div>
                     <br><small style="color:#888">${this.getAccTypeName(acc.Type)}</small>
+                    <small class="account-mobile">${isFund ? '公積金' : payerName + ' · ' + datePayback}${acc.Type === 'School' ? ' · 回沖 ' + showRecharge : ''}</small>
                 </td>
                 <td style="text-align:right; font-weight:bold;" class="${amt >= 0 ? 'amount-pos' : 'amount-neg'}">${amt}</td>
                 <td class="hide-mobile">${payerName}</td>
@@ -177,6 +178,9 @@ export const accountingModule = {
             return;
         }
         
+        document.getElementById('invoice-assets').open = false;
+        document.querySelector('#invoice-assets > div').replaceChildren();
+        this.editingAccount = acc;
         fillPayerSelect('Acc_Payer', this.data.members, acc?.Payer || 'Fund');
         inputs.forEach(el => el.value = '');
 
@@ -327,7 +331,8 @@ export const accountingModule = {
         }
 
         const txnId = document.getElementById('Txn_ID').value;
-        const isNew = !this.data.accounting.find(a => a.Txn_ID === txnId);
+        const original = this.editingAccount;
+        const isNew = !original;
         const now = new Date().toISOString();
 
         const payload = {
@@ -356,8 +361,15 @@ export const accountingModule = {
 
         try {
             const ref = doc(db, "accounting", payload.Txn_ID);
-            if (isNew) await setDoc(ref, payload);
-            else await updateDoc(ref, payload);
+            await runTransaction(db, async tx => {
+                const row = await tx.get(ref);
+                if (row.exists() === isNew || (!isNew && (original.Txn_ID !== txnId ||
+                    row.data().Updated_At !== original.Updated_At || row.data().Payback_Date !== original.Payback_Date))) {
+                    throw Error('帳目已由其他人修改或刪除，請重新開啟核對。');
+                }
+                if (isNew) tx.set(ref, payload);
+                else tx.update(ref, payload);
+            });
             closeModal('acc-modal');
         } catch (e) {
             showNotification("發生錯誤：" + e.message, 'error');
