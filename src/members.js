@@ -1,5 +1,5 @@
 import papers from './theses.json';
-import { matchDirectory, authorCards, paperList, relatedPapers, paperYear } from './thesis-directory.js';
+import { missingThesis, parseThesisResult, degrees, readThesis, sortYear, combinedPapers, matchDirectory, authorCards, paperList, relatedPapers, paperYear } from './thesis-directory.js';
 /**
  * GOODLAB — 人員管理模組
  * Phase 4：從 script.js 抽出人員管理相關邏輯。
@@ -77,10 +77,6 @@ export const membersModule = {
         document.getElementById('paper-tools').classList.toggle('hidden', !open);
         document.getElementById('directory-people').setAttribute('aria-pressed', String(!open));
         document.getElementById('directory-papers').setAttribute('aria-pressed', String(open));
-        const years = document.getElementById('paper-year');
-        if (years.options.length === 1) {
-            for (const [y,label] of new Map(papers.map(p => [p.year ?? p.published,paperYear(p)]))) years.add(new Option(label,y));
-        }
         this.renderMembers();
         if (open) document.getElementById('directory-papers').scrollIntoView({block:'start'});
     },
@@ -89,7 +85,13 @@ export const membersModule = {
         const container = document.getElementById('member-list');
         if (!container) return;
         if (this.paperView) {
-            container.innerHTML = paperList(papers, document.getElementById('paper-search').value.trim().toLowerCase(),
+            const all = combinedPapers(this.data.members,papers);
+            const years = document.getElementById('paper-year');
+            const chosen = years.value;
+            years.options.length = 1;
+            for (const [y,label] of new Map(all.map(p=>[p.year ?? p.published,paperYear(p)]))) years.add(new Option(label,y));
+            years.value = chosen;
+            container.innerHTML = paperList(all, document.getElementById('paper-search').value.trim().toLowerCase(),
                 document.getElementById('paper-degree').value, document.getElementById('paper-year').value);
             return;
         }
@@ -106,12 +108,27 @@ export const membersModule = {
         ].filter(Boolean).join(' ').toLowerCase().includes(term)).sort(compareMembersForDirectory);
         const menu = `<div class="roster-tabs">${[['active','在學成員'],['alumni','歷屆成員'],['joint','共同指導']].map(([id,label]) =>
             `<button type="button" aria-pressed="${!term && section===id}" onclick="app.directorySection='${id}';document.getElementById('search-member').value='';app.renderMembers()">${label}</button>`).join('')}</div>`;
+        const degree = this.alumniDegree || '';
+        const missing = isAdmin && this.onlyMissingTheses;
+        const order = this.alumniOrder || 'desc';
+        const filters = section !== 'alumni' && !term ? '' : `<div class="alumni-tools">
+            <select aria-label="歷屆成員學位" onchange="app.alumniDegree=this.value;app.renderMembers()">
+            ${['','碩士','博士'].map(d=>`<option value="${d}" ${degree===d?'selected':''}>${d||'全部學位'}</option>`).join('')}</select>
+            <select aria-label="歷屆成員排序" onchange="app.alumniOrder=this.value;app.renderMembers()">
+            <option value="desc">年份由新到舊</option><option value="asc" ${order==='asc'?'selected':''}>年份由舊到新</option></select>
+            ${isAdmin ? `<button type="button" class="btn ${missing?'btn-primary':'btn-secondary'}" aria-pressed="${!!missing}" onclick="app.onlyMissingTheses=!app.onlyMissingTheses;app.renderMembers()">待補論文</button>` : ''}
+        </div>`;
         const directory = [{key:'active',label:'在學成員'},{key:'alumni',label:'歷屆成員'}].map(group => {
             if (!term && group.key !== section) return '';
             const members = filtered.filter(m => (m.Status === 'Alumni') === (group.key === 'alumni'));
             if (!members.length && group.key === 'active') return '';
 
-            const cards = members.map(member => {
+            const cards = members.flatMap(member => {
+                const theses = matches.get(member);
+                if (missing && group.key === 'alumni' && !missingThesis(member,theses)) return [];
+                const selected = theses.filter(p => !degree || p.degree === degree);
+                if (group.key === 'alumni' && degree && !selected.length && degrees[member.Degree] !== degree) return [];
+
                 const isAlumni = member.Status === 'Alumni';
                 const previousIds = Array.isArray(member.Previous_Student_IDs)
                     ? member.Previous_Student_IDs.filter(Boolean)
@@ -126,7 +143,7 @@ export const membersModule = {
                 const cardLabel = `${member.Name_Ch || member.Student_ID}，${degreeLabel}，${grade}`;
                 const degreeClass = isAlumni ? 'is-alumni' : member.Degree === 'PhD' ? 'is-phd' : 'is-master';
 
-                return `<article class="member-directory-card ${degreeClass}">
+                const html = `<article class="member-directory-card ${degreeClass}">
                     <button type="button" class="member-directory-card-button"
                         ${isAdmin ? `onclick="app.openMemberModal('${escapeHtml(member.Student_ID)}')"` : 'disabled'}
                         aria-label="${escapeHtml(cardLabel)}${isAdmin ? '，點擊編輯' : ''}">
@@ -150,8 +167,10 @@ export const membersModule = {
                     </button>
                     ${relatedPapers(member,this.data.members,papers)}
                 </article>`;
+                if (!isAlumni) return html;
+                return {html,year:selected.length ? Math.max(...selected.map(sortYear)) : undefined};
             });
-            if (group.key === 'alumni') return authorCards(archive, term, false, cards);
+            if (group.key === 'alumni') return authorCards(missing ? [] : archive, term, false, cards, degree, order);
 
             return `<section class="member-directory-group" aria-labelledby="member-group-${group.key}">
                 <div class="member-directory-heading">
@@ -162,12 +181,13 @@ export const membersModule = {
         }).join('');
         const results = directory
             + (term || section === 'joint' ? authorCards(archive,term,true) : '');
-        container.innerHTML = menu + (results || '<div class="empty-state">查無符合的成員或論文</div>');
+        container.innerHTML = menu + filters + (results || '<div class="empty-state">查無符合的成員或論文</div>');
     },
 
     // === 人員狀態切換 UI ===
     setMemberStatus: function(status) {
         document.getElementById('Status').value = status;
+        document.getElementById('thesis-editor')?.classList.toggle('hidden',status !== 'Alumni');
         const btnActive = document.getElementById('btn-status-active');
         const btnAlumni = document.getElementById('btn-status-alumni');
         
@@ -180,10 +200,33 @@ export const membersModule = {
         }
     },
 
+    applyThesisResult: function(button) {
+        if (this.currentRole !== 'Admin') return;
+        const row = button.closest('details');
+        try {
+            const entry = parseThesisResult(row.querySelector('textarea').value,
+                document.getElementById('Name_Ch').value, row.dataset.degree);
+            const inputs = [...row.querySelectorAll('[data-field]')];
+            if (inputs.some(input=>input.value) && !confirm('以這筆書目取代目前欄位？儲存後才會生效。')) return;
+            for (const input of inputs) input.value = entry[input.dataset.field];
+            row.querySelector('textarea').value = '';
+            this.showNotification('已帶入，請核對題名、學年度與連結後再儲存。','success');
+        } catch(error) { this.showNotification(error.message,'error'); }
+    },
+
     // === 人員 Modal 開啟 ===
     openMemberModal: function(id = null) {
         if (this.currentRole !== 'Admin') return;
         const modal = document.getElementById('member-modal');
+        const editor = document.getElementById('thesis-editor');
+        editor.innerHTML = '<strong>補登畢業論文</strong><small>已有書目不必重填。尚未上架可留空，日後再補。儲存後核准成員可見。</small>' +
+            Object.entries(degrees).map(([code,label])=>`<details data-degree="${code}"><summary>${label}論文</summary>
+            <label>貼上 AI 查到的書目（選填）<textarea placeholder="貼上一筆 JSON，或直接填寫下方欄位"></textarea></label>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="app.applyThesisResult(this)">帶入書目</button>
+            <label>論文題名<input type="text" maxlength="400" data-field="title"></label>
+            <label>畢業學年度（民國）<input type="number" min="1" max="300" placeholder="114" data-field="year"></label>
+            <label>永久書目連結<input type="url" placeholder="臺大 TDR 或國圖 Handle" data-field="url"></label>
+            </details>`).join('');
         // ★ 修復：正確抓取所有 input
         const inputs = document.querySelectorAll('#member-modal input, #member-modal select');
         const btnDel = document.getElementById('btn-del-m');
@@ -222,6 +265,12 @@ export const membersModule = {
             document.getElementById('Name_En').value = memberEnglishName(m);
             document.getElementById('Surname_En').value = '';
             document.getElementById('Student_ID').disabled = true;
+            for (const row of editor.querySelectorAll('details')) {
+                const entry = m.Theses?.[row.dataset.degree];
+                if (!entry) continue;
+                row.open = true;
+                for (const input of row.querySelectorAll('input')) input.value = entry[input.dataset.field];
+            }
             this.setMemberStatus(m.Status || 'Active');
             const previousIds = Array.isArray(m.Previous_Student_IDs) ? m.Previous_Student_IDs.filter(Boolean) : [];
             if (previousText) previousText.textContent = previousIds.length ? previousIds.join('、') : '無';
@@ -551,12 +600,40 @@ export const membersModule = {
         
         const payload = {};
         document.querySelectorAll('#member-modal input, #member-modal select').forEach(el => {
-            if (el.closest('#member-id-migration') || ['Bind_Status', 'Google_UID', 'Google_Email', 'Google_Display_Name'].includes(el.id)) return;
+            if (el.closest('#member-id-migration, #thesis-editor') || ['Bind_Status', 'Google_UID', 'Google_Email', 'Google_Display_Name'].includes(el.id)) return;
             let val = el.value.trim();
             if (el.id === 'Email' || el.id === 'Student_ID') val = val.toLowerCase();
             payload[el.id] = val;
         });
         payload['Student_ID'] = id;
+        if (payload.Status === 'Alumni') {
+            if ([...document.querySelectorAll('#thesis-editor textarea')].some(el=>el.value.trim())) {
+                this.showNotification('請先按「帶入書目」或清空貼上的文字。','error');
+                return;
+            }
+            const entries = {};
+            for (const row of document.querySelectorAll('#thesis-editor details')) {
+                try {
+                    const entry = readThesis(Object.fromEntries([...row.querySelectorAll('input')].map(el=>[el.dataset.field,el.value])));
+                    if (!entry) continue;
+                    if (Object.values(entries).some(t=>t.url===entry.url)) throw new Error('碩博士論文不能使用相同連結。');
+                    const existing = papers.find(p=>entry.url === 'https://tdr.lib.ntu.edu.tw/jspui/handle/123456789/'+p.id ||
+                        (p.handle && entry.url === 'https://hdl.handle.net/11296/'+p.handle));
+                    if (existing) throw new Error('這篇論文已收錄，請先在歷屆論文查看，不必重填。');
+                    const others = this.data.members.filter(m=>m.Student_ID!==id);
+                    if (others.some(m=>Object.values(m.Theses||{}).some(t=>t.url===entry.url)))
+                        throw new Error('這個連結已登錄在其他成員名下。');
+                    entries[row.dataset.degree] = entry;
+                } catch(error) {
+                    row.open = true;
+                    this.showNotification(error.message,'error');
+                    return;
+                }
+            }
+            if (existingMember?.Theses && Object.keys(existingMember.Theses).some(code=>!entries[code])
+                && !confirm('已清空原本的論文欄位，確定移除這筆補登資料？')) return;
+            if (Object.keys(entries).length || existingMember?.Theses) payload.Theses = entries;
+        }
 
         const btn = document.getElementById('btn-save-m');
         btn.innerText = "儲存中...";
@@ -576,19 +653,5 @@ export const membersModule = {
             btn.innerText = "儲存";
             btn.disabled = false;
         }
-    },
-
-    // === 離校日期 ↔ 狀態 自動連動 ===
-    setupAutoStatus: function() {
-        const leaveInput = document.getElementById('Leave_Date');
-        const statusSelect = document.getElementById('Status');
-        if(!leaveInput || !statusSelect) return;
-        
-        leaveInput.addEventListener('change', function() {
-            if (this.value) statusSelect.value = 'Alumni';
-        });
-        statusSelect.addEventListener('change', function() {
-            if (this.value === 'Active') leaveInput.value = '';
-        });
     }
 };

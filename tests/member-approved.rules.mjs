@@ -773,3 +773,19 @@ test('自動新週仍能完成學生邀請與本人接受，私人管理事件�
     await assertFails(getDocs(collection(dbFor('user'),'duty_events')));
     assert.equal((await getDocs(collection(dbFor('admin'),'duty_events'))).size,1);
 });
+
+test('only admins can publish matching alumni thesis metadata in the directory', async () => {
+    await assistanceFixture();
+    const admin = dbFor('admin');
+    const ref = doc(admin, 'member_directory/helper-student');
+    const Master = {title:'示範論文',year:114,url:'https://tdr.lib.ntu.edu.tw/jspui/handle/123456789/12345'};
+    const save = extra => saveApprovedMember(admin,'helper-student',{Status:'Alumni',Theses:{Master:{...Master,...extra}}},'admin');
+    await assertFails(save({Phone:'private'}));
+    await assertFails(save({url:'https://example.com/'}));
+    await assertSucceeds(save({}));
+    const userRef = doc(dbFor('user'),'member_directory/helper-student');
+    assert.deepEqual((await getDoc(userRef)).data().Theses,{Master});
+    await assertFails(updateDoc(userRef,{Theses:{}}));
+    await assertFails(updateDoc(ref,{'Theses.Master.title':'wrong'}));
+    await assertFails(getDoc(doc(dbFor('guest'),'member_directory/helper-student')));
+});

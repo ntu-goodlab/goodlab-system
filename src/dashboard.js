@@ -448,8 +448,8 @@ export const dashboardModule = {
         const isAdmin = this.currentRole === 'Admin';
         const dutyData = this._getOverviewDutyData();
         const tasks = this._getOverviewTasks(dutyData);
-        const updates = `<button type="button" class="release-note" onclick="app.switchTab('members');app.showPapers(true)">
-            <i class="ph ph-megaphone-simple" aria-hidden="true"></i><span>介面更新 · 成員頁新增 135 篇歷屆論文</span><i class="ph ph-caret-right" aria-hidden="true"></i></button>`;
+        const updates = `<button type="button" class="release-note" onclick="app.directorySection='alumni';document.getElementById('search-member').value='';app.switchTab('members');app.showPapers(false);document.getElementById('member-list').scrollIntoView({block:'start'})">
+            <i class="ph ph-megaphone-simple" aria-hidden="true"></i><span>名冊更新 · 歷屆成員可依學位及年份查詢</span><i class="ph ph-caret-right" aria-hidden="true"></i></button>`;
 
         if (isAdmin) {
             container.innerHTML = `

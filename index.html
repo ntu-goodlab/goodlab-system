@@ -390,7 +390,7 @@
                 </div>
                 
                 <div class="form-group"><label>入學年月</label><input type="date" id="Enrollment_Date"></div>
-                <div class="form-group"><label>離校年月</label><input type="date" id="Leave_Date"></div>
+                <div class="form-group"><label>離校年月（不變更狀態）</label><input type="date" id="Leave_Date"></div>
                 
                 <div class="form-group"><label>手機號碼</label><input type="text" id="Phone"></div>
                 <div class="form-group"><label>學校電子信箱</label><input type="email" id="Email" autocomplete="email"><small class="form-help">用於通知信，通常為學號@ntu.edu.tw。</small></div>
@@ -406,6 +406,7 @@
                     </div>
                 </div>
                 
+                <div class="form-group hidden" id="thesis-editor" style="grid-column:1/-1"></div>
                 <div class="form-group" style="grid-column: 1 / -1;"><label>Google 綁定狀態</label>
                     <div style="display:flex; gap:10px;">
                         <input type="text" id="Bind_Status" disabled style="background: var(--bg-page); color: var(--text-muted); font-weight: bold;">

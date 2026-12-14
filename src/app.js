@@ -523,7 +523,6 @@ const app = {
             header.removeAttribute('onclick'); header.replaceChildren(button);
         });
         this.setupModalEvents();
-        this.setupAutoStatus();
         this.updateFilterUI();
         this.updateAccFilterUI();
         this.setupAuthListener();
