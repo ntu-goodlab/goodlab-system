@@ -16,6 +16,7 @@ export function memberDirectoryEntry(member, approval = null) {
         Name_Ch: member.Name_Ch || '', Name_En: member.Name_En || '',
         Degree: member.Degree || '', Status: member.Status, Role: member.Role,
         Enrollment_Date: member.Enrollment_Date || '',
+        ...(member.Status === 'Alumni' && member.Theses ? { Theses: member.Theses } : {}),
         duty_access_at: member.Status === 'Active' && member.Google_UID ? approval?.approved_at || null : null
     };
 }

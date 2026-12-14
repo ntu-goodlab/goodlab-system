@@ -125,10 +125,27 @@ service cloud.firestore {
 
     // A deliberate, small projection: no Google identity, phone, account history,
     // private e-mail, administrative notes or future fields can leak into lists.
+    function validThesis(t) {
+      return t is map && t.keys().hasOnly(['title', 'year', 'url'])
+        && t.title is string && t.title.size() > 0 && t.title.size() <= 400
+        && t.year is int && t.year >= 1 && t.year <= 300
+        && t.url is string && t.url.size() <= 250
+        && t.url.matches('https://(tdr[.]lib[.]ntu[.]edu[.]tw/jspui/handle/123456789/[0-9]+|hdl[.]handle[.]net/11296/[A-Za-z0-9_-]+)');
+    }
+
+    function validTheses(data, member) {
+      let t = data.get('Theses', {});
+      return !('Theses' in data) || (data.Status == 'Alumni' && t is map
+        && t == member.get('Theses', {}) && t.keys().hasOnly(['Master','PhD'])
+        && (!('Master' in t) || validThesis(t.Master))
+        && (!('PhD' in t) || validThesis(t.PhD)));
+    }
+
     function validDirectory(memberId) {
       let data = request.resource.data;
       let member = getAfter(/databases/$(database)/documents/members/$(memberId)).data;
-      return data.keys().hasOnly(['Student_ID', 'Name_Ch', 'Name_En', 'Degree', 'Status', 'Role', 'Enrollment_Date', 'duty_access_at'])
+      return data.keys().hasOnly(['Student_ID', 'Name_Ch', 'Name_En', 'Degree', 'Status', 'Role', 'Enrollment_Date', 'duty_access_at', 'Theses'])
+        && validTheses(data, member)
         && data.keys().hasAll(['Student_ID', 'Name_Ch', 'Name_En', 'Degree', 'Status', 'Role', 'Enrollment_Date'])
         && data.Student_ID == memberId && member.Student_ID == memberId
         && data.Name_Ch is string && data.Name_Ch == member.get('Name_Ch', '')

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {matchDirectory,relatedPapers,candidatePapers,paperList,authorCards} from '../src/thesis-directory.js';
+import {missingThesis,parseThesisResult,readThesis,combinedPapers,matchDirectory,relatedPapers,candidatePapers,paperList,authorCards} from '../src/thesis-directory.js';
 const data = JSON.parse(readFileSync(new URL('../src/theses.json',import.meta.url)));
 test('bibliography has unique records and sourced authors',()=>{
     assert.equal(new Set(data.map(p=>p.id)).size,135);
@@ -82,4 +82,41 @@ test('alumni and papers share one grid without duplicating a matched author',()=
     assert.equal(authorCards([], '',false,['only member']).includes('only member'),true);
     const active={...alumni[0],Status:'Active'};
     assert.deepEqual(candidatePapers(active,[active],data),[]);
+});
+
+test('manual theses use canonical links, survive combined search and reject unsafe URLs',()=>{
+    const Master = readThesis({title:' 示例 ',year:'115',url:'http://tdr.lib.ntu.edu.tw/jspui/handle/123456789/12345?locale=zh'});
+    assert.equal(Master.url,'https://tdr.lib.ntu.edu.tw/jspui/handle/123456789/12345');
+    assert.equal(readThesis({}),null);
+    for (const url of ['javascript:alert(1)','https://example.org','https://hdl.handle.net/11296/abc/extra','']) {
+        assert.throws(()=>readThesis({...Master,url}));
+    }
+    const m={Name_Ch:'測試',Status:'Alumni',Degree:'Master',Theses:{Master}};
+    const list=combinedPapers([m],data);
+    assert.equal(list.length,136);
+    assert.match(paperList(list,'測試','碩士','115'),/123456789\/12345/);
+    assert.doesNotMatch(paperList(list,'測試','碩士','115'),/undefined/);
+    assert.equal(combinedPapers([{...m,Status:'Active'}],data).length,135);
+});
+test('degree selection sorts a paired author by selected degree and puts undated members last',()=>{
+    const rows = data.filter(p=>['李偉愷','羊振中','郭雅薰'].includes(p.author));
+    const html = authorCards(rows,'',false,[{html:'無年份'}],'碩士','asc');
+    assert.ok(html.indexOf('羊振中')<html.indexOf('李偉愷') && html.indexOf('李偉愷')<html.indexOf('郭雅薰'));
+    assert.ok(html.indexOf('郭雅薰')<html.indexOf('無年份'));
+    assert.doesNotMatch(authorCards(rows,'',false,[],'博士'),/郭雅薰/);
+});
+
+test('only alumni missing their own degree are queued',()=>{
+    const m = {Status:'Alumni', Degree:'PhD'};
+    assert.equal(missingThesis(m,[{degree:'碩士'}]),true);
+    assert.equal(missingThesis(m,[{degree:'博士'}]),false);
+    assert.equal(missingThesis({...m,Status:'Active'},[]),false);
+    assert.equal(missingThesis({...m,Degree:'Undergrad'},[]),false);
+});
+test('import checks affiliation, author, degree and source and only returns thesis fields',()=>{
+    const record = {author:'王同學',school:'國立臺灣大學',advisor:'吳忠幟',degree:'碩士',
+        year:114,title:'範例',url:'https://hdl.handle.net/11296/example',Role:'Admin'};
+    const parse = patch => parseThesisResult(JSON.stringify({...record,...patch}),'王同學','Master');
+    assert.deepEqual(parse({}),{year:114,title:record.title,url:record.url});
+    for(const x of [{year:2026},{degree:'博士'},{author:'他人'},{school:'別校'},{advisor:'他人'},{url:'javascript:test'}]) assert.throws(()=>parse(x));
 });
