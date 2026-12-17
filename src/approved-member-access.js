@@ -51,6 +51,7 @@ export async function syncApprovedMemberTransfer(transaction, db, before, after,
 export async function requestApprovedMembership(db, user, requestedStudentId) {
     const uid = requireId(user?.uid);
     const studentId = requireId(requestedStudentId);
+    if (!/^[a-z][0-9]{2}[a-z0-9]{6}$/.test(studentId)) throw Error('請輸入 9 碼學號，例如 r15999001。特殊身分請聯絡管理員。');
     if (!user.emailVerified || !user.email) throw new Error('請先使用已驗證的 Google 帳號登入。');
     return runTransaction(db, async transaction => {
         const access = await transaction.get(doc(db, 'member_access', uid));
@@ -59,6 +60,18 @@ export async function requestApprovedMembership(db, user, requestedStudentId) {
             student_id: studentId, email: user.email,
             display_name: user.displayName || '', requested_at: serverTimestamp()
         });
+    });
+}
+
+export async function reviseRequest(db, uid, expected, reason = null) {
+    const ref = doc(db, 'access_requests', requireId(uid));
+    return runTransaction(db, async tx => {
+        const current = (await tx.get(ref)).data();
+        if (!current || ['student_id','email','return_reason'].some(k => current[k] !== expected[k])
+            || JSON.stringify(current.requested_at) !== JSON.stringify(expected.requested_at))
+            throw Error('申請已變更，請重新確認。');
+        if (reason === null) tx.delete(ref);
+        else tx.update(ref, {return_reason: reason});
     });
 }
 
@@ -78,6 +91,7 @@ export async function approveMembershipRequest(db, { uid, studentId, expectedEma
         if (!member.exists() || !request.exists()) throw new Error('成員或申請已不存在，請重新核對。');
         if (existing.exists()) throw new Error('帳號已有授權，請重新整理後確認成員狀態。');
         const claimed = request.data();
+        if (claimed.return_reason) throw Error('申請已退回，請等候學生重新送出。');
         if (claimed.student_id !== studentId || claimed.email !== expectedEmail) {
             throw new Error('申請內容已變更，請重新核對學號與 Google 帳號。');
         }

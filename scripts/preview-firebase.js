@@ -39,9 +39,9 @@ const fixtures = {
         { Txn_ID:'A002', Type:'Lab', Amount:-1280, Payer:'preview-a', Date:week, Description:'真空幫浦耗材' },
         { Txn_ID:'A003', Type:'School', Amount:-780, Payer:'preview-b', Date:'2024-01-29T16:00:00.000Z', Description:'訊號線與轉接頭' }],
     logs: [
-        { Log_ID: 'L001', Instrument_ID: 'I001', Problem_Desc: '示範：量測讀值不穩定，已暫停使用', Solution: '等待廠商檢查訊號線', Owner_ID: 'preview-a', Status: 'Open', Urgency: 3, Date_Reported: week },
+        { Log_ID: 'L001', Use_State: 'stopped', Instrument_ID: 'I001', Problem_Desc: '示範：量測讀值不穩定，已暫停使用', Solution: '等待廠商檢查訊號線', Owner_ID: 'preview-a', Status: 'Open', Urgency: 3, Date_Reported: week },
         { Log_ID: 'L002', Instrument_ID: '區域環境', Problem_Desc: '示範：需請廠商確認量測區新增獨立電路的配置，預計安裝在純水設備旁。施工前請先與設備負責人確認動線及停機時間。', Solution: '', Owner_ID: 'preview-admin-a', Status: 'Open', Urgency: 2, Date_Reported: shiftDutyDateKey(week, -2), Updated_At: week },
-        { Log_ID: 'L003', Instrument_ID: 'I001', Problem_Desc: '示範：開機後出現異常聲響，請暫停使用並張貼告示。', Solution: '已聯絡廠商，等待安排到場檢查。\n檢修期間請使用其他設備。', Owner_ID: 'preview-b', Status: 'Open', Urgency: 5, Date_Reported: shiftDutyDateKey(week, -5) },
+        { Log_ID: 'L003', Use_State: 'stopped', Instrument_ID: 'I001', Problem_Desc: '示範：開機後出現異常聲響，請暫停使用並張貼告示。', Solution: '已聯絡廠商，等待安排到場檢查。\n檢修期間請使用其他設備。', Owner_ID: 'preview-b', Status: 'Open', Urgency: 5, Date_Reported: shiftDutyDateKey(week, -5) },
         { Log_ID: 'L004', Instrument_ID: '區域環境', Problem_Desc: '示範：回收區照明故障', Solution: '已更換燈管並確認照明正常。', Owner_ID: 'preview-a', Status: 'Closed', Urgency: 1, Date_Reported: '2026-08-28', Date_Resolved: '2026-08-29' }
     ],
     projects: [
@@ -69,6 +69,13 @@ if (new URLSearchParams(location.search).get('empty') === '1') { fixtures.projec
 if (approvedPreview) {
     members.push({ Student_ID: 'preview-new', Name_Ch: '待開通同學', Name_En: '', Role: 'User',
         Status: 'Active', Degree: 'Master', Enrollment_Date: week, Google_UID: null });
+    // Local-only layout fixture for the duty invitation dialog.
+    if (new URLSearchParams(location.search).get('dutyState') === 'roster') {
+        for (const [i, name] of ['林思妤','吳品安','林宇辰','陳彥廷','李佳蓉','王柏翰','張庭瑜','黃子晴','林宇辰'].entries()) {
+            members.push({Student_ID:'r1599910'+i, Name_Ch:name, Role:'User', Status:'Active',
+                Degree:'Master', Enrollment_Date:week, Google_UID:'preview-roster-'+i});
+        }
+    }
     fixtures.member_access = members.filter(m => m.Google_UID).map(m => ({ _id: m.Google_UID,
         student_id: m.Student_ID, email: m.Google_Email || `${m.Google_UID}@example.test`, role: m.Role, approved_at: '2026-01-01T00:00:00.000Z' }));
     fixtures.member_directory = members.map(m => ({ Student_ID: m.Student_ID, Name_Ch: m.Name_Ch,

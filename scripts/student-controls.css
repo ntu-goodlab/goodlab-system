@@ -1,0 +1,40 @@
+html,body{overflow-x:clip}
+body{--gd-height:46px;padding-top:var(--gd-height)}
+body.gd-folded{--gd-height:0px}
+body .top-bar{top:var(--gd-height)}
+body .sidebar{top:var(--gd-height);height:calc(100dvh - var(--gd-height))}
+#gd-bar{position:fixed;inset:0 0 auto;display:flex;align-items:center;gap:10px;padding:0 16px;background:#123648;color:white;z-index:20000;font-size:13px;height:var(--gd-height)}
+#gd-bar button,dialog[id^=gd-] button{font:inherit;cursor:pointer;border-radius:7px;border:0;padding:7px 11px}
+#gd-bar button{background:#ffffff16;color:white;white-space:nowrap}
+#gd-bar button:hover{background:#ffffff35}
+#gd-bar #gd-toggle{color:#103a41;background:#9de7d7;font-weight:700}
+#gd-who{white-space:nowrap}
+#gd-hint{margin-right:auto;color:#c3dbe5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gd-folded #gd-bar{inset:auto auto 82px 0;padding:0;height:auto;background:transparent}
+.gd-folded #gd-bar #gd-toggle{font-size:11px;padding:5px 7px;border-radius:0 6px 6px 0;opacity:.88}
+.gd-folded #gd-bar>:not(#gd-toggle){display:none}
+dialog[id^=gd-]{margin:auto;padding:24px;border:0;border-radius:16px;width:min(420px,94vw);color:#14384b;box-shadow:0 18px 80px #09253638}
+dialog[id^=gd-]::backdrop{background:#0c263c88;backdrop-filter:blur(4px)}
+dialog[id^=gd-] h2{font-size:20px}
+dialog[id^=gd-] p{font-size:14px;margin:8px 0 16px;color:#466072;line-height:1.6}
+dialog[id^=gd-] button{display:block;width:100%;text-align:left;background:#f2f6f9;color:#16384a;padding:13px 15px;margin-top:8px}
+dialog[id^=gd-] button:hover{background:#e2f4f1}
+dialog[id^=gd-] button span{display:block;font-size:13px;color:#456371;margin-top:4px}
+dialog[id^=gd-] button:last-child{text-align:center;background:transparent}
+@media(max-width:740px){
+  body{--gd-height:74px}
+  #gd-bar{padding:6px 9px;gap:4px;flex-wrap:wrap;font-size:12px}
+  #gd-bar button{padding:7px}
+  #gd-hint{order:5;flex-basis:100%}
+  #gd-who{margin-right:auto}
+  body:not(.gd-folded) #bind-modal{padding-top:var(--gd-height)}
+}
+@media(max-width:520px){
+  #gd-fold{display:none}
+  #gd-bar button{padding:7px 5px}
+  #gd-bar #gd-who{font-size:11px}
+}
+@media(max-width:375px){#gd-who{display:none}}
+#gd-bar [hidden]{display:none}
+#gd-chooser{max-height:90dvh;overflow:auto}
+#gd-chooser button{padding:9px 12px}

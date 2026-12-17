@@ -70,10 +70,10 @@ export const dashboardModule = {
         const assignedTo = result?.assignedTo || record?.assigned_to || record?.scheduled_to || '';
         const isCurrentUser = Boolean(this.currentMember?.Student_ID && this.currentMember.Student_ID === assignedTo);
         const completedCount = record
-            ? [...DUTY_CLEANING_TASKS.map(task => Boolean(record.cleaning?.[task.id])),
+            ? [...DUTY_CLEANING_TASKS.filter(t => t.id !== 'supply_check').map(task => Boolean(record.cleaning?.[task.id])),
                ...DUTY_SUPPLY_ITEMS.map(item => isDutySupplyReadyForSubmit(record.supplies?.[item.id]))].filter(Boolean).length
             : 0;
-        const totalCount = DUTY_CLEANING_TASKS.length + DUTY_SUPPLY_ITEMS.length;
+        const totalCount = DUTY_CLEANING_TASKS.filter(t => t.id !== 'supply_check').length + DUTY_SUPPLY_ITEMS.length;
         const weekId = record?._id || record?.week_start || this._getDutyWeekId();
         const nextDate = new Date();
         nextDate.setDate(nextDate.getDate() + 7);
@@ -417,15 +417,15 @@ export const dashboardModule = {
             .join('');
 
         return `<section class="overview-inline-editor ${isEditing ? 'is-editing' : 'is-new'}" data-draft-key="notice-${escapeHtml(editing._id || 'new')}" aria-labelledby="notice-editor-heading">
-            <div class="overview-editor-heading"><div><h4 id="notice-editor-heading">${isEditing ? '編輯公告' : '新增公告'}</h4><p>可選擇一項實驗室行事；日期更新後，公告會同步顯示最新日期。</p></div></div>
+            <div class="overview-editor-heading" hidden><div><h4 id="notice-editor-heading">${isEditing ? '編輯公告' : '新增公告'}</h4></div></div>
             <div class="overview-editor-grid">
                 <div class="form-group overview-editor-wide"><label for="notice-title">標題</label><input id="notice-title" type="text" value="${escapeHtml(editing.title || '')}"></div>
                 <div class="form-group overview-editor-wide"><label for="notice-content">內容</label><textarea id="notice-content" rows="4">${escapeHtml(editing.content || '')}</textarea></div>
-            </div><label class="overview-check"><input id="notice-published" type="checkbox" ${editing.published !== false ? 'checked' : ''}>儲存後顯示給一般成員</label>
-            <details class="editor-options"><summary>連結、置頂與下架設定（選填）</summary><div class="overview-editor-grid">
+            </div><label class="overview-check"><input id="notice-published" type="checkbox" ${editing.published !== false ? 'checked' : ''}>向一般成員顯示</label>
+            <details class="editor-options"><summary>進階設定（連結、置頂、下架）</summary><div class="overview-editor-grid">
                 <div class="form-group"><label for="notice-priority">重要程度</label><select id="notice-priority"><option value="normal" ${editing.priority !== 'important' ? 'selected' : ''}>一般</option><option value="important" ${editing.priority === 'important' ? 'selected' : ''}>重要</option></select></div>
                 <div class="form-group"><label for="notice-expires">下架日期（選填）</label><input id="notice-expires" type="date" value="${escapeHtml(editing.expires_on || '')}"></div>
-                <div class="form-group overview-editor-wide"><label for="notice-routine">連結實驗室行事（選填）</label><select id="notice-routine"><option value="">不連結行事</option>${routineOptions}</select></div>
+                <div class="form-group overview-editor-wide"><label for="notice-routine">連結實驗室行事（選填）</label><select id="notice-routine"><option value="">不連結行事</option>${routineOptions}</select><small>行事日期變更時，公告會同步更新。</small></div>
                 <div class="form-group"><label for="notice-link-label">連結文字（選填）</label><input id="notice-link-label" type="text" value="${escapeHtml(editing.link_label || '')}"></div>
                 <div class="form-group"><label for="notice-link-url">連結網址（選填）</label><input id="notice-link-url" type="url" value="${escapeHtml(editing.link_url || '')}"></div>
                 <label class="overview-check"><input id="notice-pinned" type="checkbox" ${editing.pinned ? 'checked' : ''}>置頂顯示</label>
@@ -455,6 +455,7 @@ export const dashboardModule = {
             container.innerHTML = `
                 ${updates}
                 ${this._renderOperationsOverview()}
+                ${this.dutyAccessWarning?.(dutyData) || ''}
                 ${this.realtimeLoadState.bulletins === 'loaded' ? this._renderBulletins(true) :
                     (this.realtimeLoadState.bulletins === 'error' ? '公告讀取失敗' : '公告載入中…')}`;
             restoreFormDrafts(container, drafts);

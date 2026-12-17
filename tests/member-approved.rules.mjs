@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, query, where,
     serverTimestamp, Timestamp, writeBatch, runTransaction } from 'firebase/firestore';
-import { requestApprovedMembership, approveMembershipRequest, saveApprovedMember,
+import { reviseRequest, requestApprovedMembership, approveMembershipRequest, saveApprovedMember,
     revokeApprovedMembership, memberDirectoryEntry, syncApprovedMemberTransfer } from '../src/approved-member-access.js';
 import { initializeApprovedDuty, saveApprovedDutyAssignment } from '../src/approved-duty-access.js';
 import { planApprovedMigration } from '../src/approved-migration-plan.js';
@@ -21,8 +21,24 @@ let env;
 const claims = uid => ({ email: `${uid}@example.test`, email_verified: true,
     name: uid, firebase: { sign_in_provider: 'google.com' } });
 const dbFor = (uid, overrides = {}) => env.authenticatedContext(uid, { ...claims(uid), ...overrides }).firestore();
+test('網站申請格式、退回、再送、撤回與身分限制', async () => {
+    const guest=dbFor('guest'), admin=dbFor('admin'), user={uid:'guest',email:'guest@example.test',displayName:'guest',emailVerified:true};
+    const ref=doc(guest,'access_requests/guest');
+    await assertFails(setDoc(ref,{student_id:'123', email:user.email, display_name:'guest', requested_at:serverTimestamp()}));
+    await requestApprovedMembership(guest,user,'f08943072');
+    const initial=(await getDoc(ref)).data();
+    await assertFails(updateDoc(ref,{return_reason:'假留言'}));
+    await assertSucceeds(reviseRequest(admin,'guest',initial,'請更正'));
+    await assert.rejects(reviseRequest(guest,'guest',initial));
+    await assertSucceeds(requestApprovedMembership(guest,user,'r15999001'));
+    const revised=(await getDoc(ref)).data();
+    assert.equal(revised.return_reason,undefined);
+    await assertSucceeds(reviseRequest(guest,'guest',revised));
+    assert.equal((await getDoc(ref)).exists(),false);
+});
+
 const publicDb = () => env.unauthenticatedContext().firestore();
-const member = (uid, role = 'User', extra = {}) => ({ Student_ID: `${uid}-student`,
+const member = (uid, role = 'User', extra = {}) => ({ Student_ID: uid === 'legacy' ? 'r15999002' : `${uid}-student`,
     Google_UID: uid, Google_Email: `${uid}@example.test`, Google_Display_Name: uid,
     Name_Ch: uid, Name_En: '', Degree: 'Master', Status: 'Active', Role: role,
     Phone: 'private-phone', Previous_Google_UIDs: ['private-history'], ...extra });
@@ -59,10 +75,21 @@ before(async () => {
         rules: await readFile(new URL('../rules/member-approved.firestore.rules', import.meta.url), 'utf8') } });
 });
 after(async () => env?.cleanup());
+
+test('anonymous and unapproved Google clients cannot enumerate data or read account documents', async () => {
+    for (const db of [publicDb(),dbFor('unknown')]) {
+        for(const path of ['members','member_directory','access_requests','member_access','logs','inventory','accounting']) {
+            await assertFails(getDocs(collection(db,path)));
+        }
+        for(const path of ['member_access/user','access_requests/user','members/user-student','inventory/_SETTINGS_']) {
+            await assertFails(getDoc(doc(db,path)));
+        }
+    }
+});
 beforeEach(async () => {
     await env.clearFirestore();
     const fixtures = {
-        'members/unbound': member('', 'User', { Student_ID: 'unbound', Google_UID: null, Google_Email: null }),
+        'members/r15999001': member('', 'User', { Student_ID: 'r15999001', Google_UID: null, Google_Email: null }),
         'admins/legacy': {}, 'admins/admin': {},
         'logs/test': { Status: 'Open' }, 'instruments/test': { Name: 'Instrument' },
         'inventory/test': { Status: 'Pending', Checked_By: null, Checked_By_Student_ID: null },
@@ -167,48 +194,48 @@ test('名冊角色或 UID 單獨存在、錯配、离校及殘留授權都不授
         await seed({ 'members/ghost-student': profile, 'member_access/ghost': access('ghost') });
         await assertFails(getDocs(collection(dbFor('ghost'), 'logs')));
     }
-    await seed({ 'member_access/missing': access('missing'), 'members/legacy-student': member('legacy', 'Admin') });
+    await seed({ 'member_access/missing': access('missing'), 'members/r15999002': member('legacy', 'Admin') });
     await assertFails(getDocs(collection(dbFor('missing'), 'logs')));
     await assertFails(getDocs(collection(dbFor('legacy'), 'accounting')));
 });
 test('Guest 申請只寫自己的 token 信箱，不因填入他人學號或 Admin 字樣取得權限', async () => {
     const db = dbFor('guest');
     await assertSucceeds(requestApprovedMembership(db, { uid: 'guest', email: 'guest@example.test',
-        emailVerified: true, displayName: 'guest' }, 'admin-student'));
+        emailVerified: true, displayName: 'guest' }, 'r15999003'));
     await assertFails(getDocs(collection(db, 'logs')));
     await assertFails(updateDoc(doc(db, 'access_requests/guest'), { role: 'Admin' }));
     await assertFails(updateDoc(doc(db, 'access_requests/guest'), { email: 'admin@example.test' }));
-    await assertFails(setDoc(doc(db, 'access_requests/other'), { student_id: 'unbound',
+    await assertFails(setDoc(doc(db, 'access_requests/other'), { student_id: 'r15999001',
         email: 'guest@example.test', display_name: 'guest', requested_at: serverTimestamp() }));
     await assertFails(setDoc(doc(db, 'member_access/guest'), access('guest', 'Admin')));
-    await assertFails(updateDoc(doc(db, 'members/unbound'), { Google_UID: 'guest', Role: 'Admin' }));
+    await assertFails(updateDoc(doc(db, 'members/r15999001'), { Google_UID: 'guest', Role: 'Admin' }));
     await assertFails(setDoc(doc(db, 'admins/guest'), {}));
 });
 test('核准 helper 原子建立唯一 UID、成員及公開名錄，首次核准固定為 User', async () => {
     const guest = dbFor('guest');
-    await requestApprovedMembership(guest, { uid: 'guest', email: 'guest@example.test', emailVerified: true, displayName: 'guest' }, 'unbound');
+    await requestApprovedMembership(guest, { uid: 'guest', email: 'guest@example.test', emailVerified: true, displayName: 'guest' }, 'r15999001');
     await assertSucceeds(approveMembershipRequest(dbFor('admin'), {
-        uid: 'guest', studentId: 'unbound', expectedEmail: 'guest@example.test', actorUid: 'admin' }));
+        uid: 'guest', studentId: 'r15999001', expectedEmail: 'guest@example.test', actorUid: 'admin' }));
     await assertSucceeds(getDocs(collection(guest, 'logs')));
     await assertFails(getDocs(collection(guest, 'accounting')));
     assert.equal((await getDoc(doc(guest, 'member_access/guest'))).data().role, 'User');
     assert.equal((await getDoc(doc(guest, 'access_requests/guest'))).exists(), false);
 });
 test('一般成員無法核准別人的申請；核對信箱或學號改變時核准 helper 拒絕', async () => {
-    await requestApprovedMembership(dbFor('guest'), { uid: 'guest', email: 'guest@example.test', emailVerified: true, displayName: 'guest' }, 'unbound');
-    const params = { uid: 'guest', studentId: 'unbound', expectedEmail: 'guest@example.test', actorUid: 'user' };
+    await requestApprovedMembership(dbFor('guest'), { uid: 'guest', email: 'guest@example.test', emailVerified: true, displayName: 'guest' }, 'r15999001');
+    const params = { uid: 'guest', studentId: 'r15999001', expectedEmail: 'guest@example.test', actorUid: 'user' };
     await assertFails(approveMembershipRequest(dbFor('user'), params));
     await assert.rejects(approveMembershipRequest(dbFor('admin'), { ...params, actorUid: 'admin', expectedEmail: 'changed@example.test' }), /重新核對/);
     assert.equal((await getDoc(doc(dbFor('guest'), 'member_access/guest'))).exists(), false);
 });
 test('管理員也不能建立雙重 UID 綁定、單邊授權或不一致的角色', async () => {
     const admin = dbFor('admin');
-    await assertFails(updateDoc(doc(admin, 'members/unbound'), { Google_UID: 'user', Google_Email: 'user@example.test' }));
+    await assertFails(updateDoc(doc(admin, 'members/r15999001'), { Google_UID: 'user', Google_Email: 'user@example.test' }));
     await assertFails(setDoc(doc(admin, 'member_access/stranger'), { ...access('stranger'), approved_by: 'admin', approved_at: serverTimestamp() }));
     await assertFails(updateDoc(doc(admin, 'members/user-student'), { Role: 'Admin' }));
     const batch = writeBatch(admin);
-    batch.update(doc(admin, 'members/unbound'), { Google_UID: 'user', Google_Email: 'user@example.test' });
-    batch.set(doc(admin, 'member_access/user'), { ...access('user'), student_id: 'unbound', approved_by: 'admin', approved_at: serverTimestamp() });
+    batch.update(doc(admin, 'members/r15999001'), { Google_UID: 'user', Google_Email: 'user@example.test' });
+    batch.set(doc(admin, 'member_access/user'), { ...access('user'), student_id: 'r15999001', approved_by: 'admin', approved_at: serverTimestamp() });
     await assertFails(batch.commit());
     assert.equal((await getDoc(doc(admin, 'member_access/user'))).data().student_id, 'user-student');
 });
@@ -229,45 +256,45 @@ test('升降權 helper 與成員角色原子同步；降權後同一登入狀態
 
 test('舊綁定已離校者不能直接升權；明確恢復核准後可升降權並保留登入讀取', async () => {
     const admin = dbFor('admin'), legacy = dbFor('legacy');
-    await seed({ 'members/legacy-student': member('legacy', 'User', { Status: 'Alumni', Leave_Date: '2025-06-30' }) });
-    await assert.rejects(saveApprovedMember(admin, 'legacy-student', { Role: 'Admin', Status: 'Active' }, 'admin'), /尚未核准/);
-    assert.equal((await getDoc(doc(admin, 'members/legacy-student'))).data().Status, 'Alumni');
-    await requestApprovedMembership(legacy, { uid: 'legacy', email: 'legacy@example.test', emailVerified: true, displayName: 'legacy' }, 'legacy-student');
-    const params = { uid: 'legacy', studentId: 'legacy-student', expectedEmail: 'legacy@example.test', actorUid: 'admin' };
+    await seed({ 'members/r15999002': member('legacy', 'User', { Status: 'Alumni', Leave_Date: '2025-06-30' }) });
+    await assert.rejects(saveApprovedMember(admin, 'r15999002', { Role: 'Admin', Status: 'Active' }, 'admin'), /尚未核准/);
+    assert.equal((await getDoc(doc(admin, 'members/r15999002'))).data().Status, 'Alumni');
+    await requestApprovedMembership(legacy, { uid: 'legacy', email: 'legacy@example.test', emailVerified: true, displayName: 'legacy' }, 'r15999002');
+    const params = { uid: 'legacy', studentId: 'r15999002', expectedEmail: 'legacy@example.test', actorUid: 'admin' };
     await assert.rejects(approveMembershipRequest(admin, params), /明確確認/);
     await assertFails(getDocs(collection(legacy, 'logs')));
     await assertSucceeds(approveMembershipRequest(admin, { ...params, expectedMemberStatus: 'Alumni', reactivateInactive: true }));
-    const profile = (await getDoc(doc(admin, 'members/legacy-student'))).data();
+    const profile = (await getDoc(doc(admin, 'members/r15999002'))).data();
     assert.equal(profile.Status, 'Active'); assert.equal(profile.Role, 'User'); assert.equal(profile.Leave_Date, '');
     assert.deepEqual(profile.Previous_Leave_Dates, ['2025-06-30']);
     await assertSucceeds(getDocs(collection(legacy, 'logs')));
     await assertFails(getDocs(collection(legacy, 'accounting')));
-    await assertSucceeds(saveApprovedMember(admin, 'legacy-student', { Role: 'Admin', Status: 'Active', Name_Ch: 'Updated' }, 'admin'));
+    await assertSucceeds(saveApprovedMember(admin, 'r15999002', { Role: 'Admin', Status: 'Active', Name_Ch: 'Updated' }, 'admin'));
     await assertSucceeds(getDocs(collection(legacy, 'accounting')));
-    await assertSucceeds(saveApprovedMember(admin, 'legacy-student', { Role: 'User', Status: 'Active' }, 'admin'));
+    await assertSucceeds(saveApprovedMember(admin, 'r15999002', { Role: 'User', Status: 'Active' }, 'admin'));
     await assertFails(getDocs(collection(legacy, 'accounting')));
     await assertSucceeds(getDocs(collection(legacy, 'logs')));
 });
 
 test('管理員可修正未核准舊成員狀態；一般儲存不能授權或更换身分', async () => {
     const admin = dbFor('admin');
-    await seed({ 'members/legacy-student': member('legacy', 'User', { Status: 'Alumni' }) });
-    await assertSucceeds(saveApprovedMember(admin, 'legacy-student', { Role: 'User', Status: 'Active', Phone: 'corrected' }, 'admin'));
+    await seed({ 'members/r15999002': member('legacy', 'User', { Status: 'Alumni' }) });
+    await assertSucceeds(saveApprovedMember(admin, 'r15999002', { Role: 'User', Status: 'Active', Phone: 'corrected' }, 'admin'));
     await assertFails(getDocs(collection(dbFor('legacy'), 'logs')));
     assert.equal((await getDoc(doc(admin, 'member_access/legacy'))).exists(), false);
     for (const patch of [{ Role: 'Admin' }, { Google_UID: 'other' }, { Google_Email: 'other@example.test' }]) {
-        await assertFails(updateDoc(doc(admin, 'members/legacy-student'), patch));
+        await assertFails(updateDoc(doc(admin, 'members/r15999002'), patch));
     }
-    await assertFails(updateDoc(doc(dbFor('user'), 'members/legacy-student'), { Status: 'Alumni' }));
-    await assertFails(updateDoc(doc(dbFor('legacy'), 'members/legacy-student'), { Status: 'Alumni' }));
+    await assertFails(updateDoc(doc(dbFor('user'), 'members/r15999002'), { Status: 'Alumni' }));
+    await assertFails(updateDoc(doc(dbFor('legacy'), 'members/r15999002'), { Status: 'Alumni' }));
 });
 
 test('舊綁定沒有授權文件時也可解除或刪除，不刪除別人的 UID 授權', async () => {
     const admin = dbFor('admin');
-    await seed({ 'members/legacy-student': member('legacy'), 'members/legacy2-student': member('legacy2'),
+    await seed({ 'members/r15999002': member('legacy'), 'members/legacy2-student': member('legacy2'),
         'members/conflicting-student': member('user', 'User', { Student_ID: 'conflicting-student' }) });
-    await assertSucceeds(revokeApprovedMembership(admin, 'legacy-student', 'admin'));
-    assert.equal((await getDoc(doc(admin, 'members/legacy-student'))).data().Google_UID, null);
+    await assertSucceeds(revokeApprovedMembership(admin, 'r15999002', 'admin'));
+    assert.equal((await getDoc(doc(admin, 'members/r15999002'))).data().Google_UID, null);
     await assertSucceeds(revokeApprovedMembership(admin, 'legacy2-student', 'admin', { deleteMember: true }));
     await assert.rejects(revokeApprovedMembership(admin, 'conflicting-student', 'admin'), /其他成員/);
     await assertSucceeds(getDocs(collection(dbFor('user'), 'logs')));
@@ -275,14 +302,14 @@ test('舊綁定沒有授權文件時也可解除或刪除，不刪除別人的 U
 
 test('核准舊綁定時拒絕 UID／信箱衝突及確認後變更的成員狀態', async () => {
     const admin = dbFor('admin');
-    await seed({ 'members/legacy-student': member('legacy', 'User', { Status: 'Alumni' }) });
-    await requestApprovedMembership(dbFor('legacy'), { uid: 'legacy', email: 'legacy@example.test', emailVerified: true, displayName: 'legacy' }, 'legacy-student');
-    const params = { uid: 'legacy', studentId: 'legacy-student', expectedEmail: 'legacy@example.test', actorUid: 'admin', expectedMemberStatus: 'Alumni', reactivateInactive: true };
-    await seed({ 'members/legacy-student': member('other', 'User', { Student_ID: 'legacy-student', Status: 'Alumni' }) });
+    await seed({ 'members/r15999002': member('legacy', 'User', { Status: 'Alumni' }) });
+    await requestApprovedMembership(dbFor('legacy'), { uid: 'legacy', email: 'legacy@example.test', emailVerified: true, displayName: 'legacy' }, 'r15999002');
+    const params = { uid: 'legacy', studentId: 'r15999002', expectedEmail: 'legacy@example.test', actorUid: 'admin', expectedMemberStatus: 'Alumni', reactivateInactive: true };
+    await seed({ 'members/r15999002': member('other', 'User', { Student_ID: 'r15999002', Status: 'Alumni' }) });
     await assert.rejects(approveMembershipRequest(admin, params), /其他 Google/);
-    await seed({ 'members/legacy-student': member('legacy', 'User', { Status: 'Alumni', Google_Email: 'other@example.test' }) });
+    await seed({ 'members/r15999002': member('legacy', 'User', { Status: 'Alumni', Google_Email: 'other@example.test' }) });
     await assert.rejects(approveMembershipRequest(admin, params), /信箱不一致/);
-    await seed({ 'members/legacy-student': member('legacy') });
+    await seed({ 'members/r15999002': member('legacy') });
     await assert.rejects(approveMembershipRequest(admin, params), /狀態已變更/);
     await assertSucceeds(approveMembershipRequest(admin, { ...params, expectedMemberStatus: 'Active', reactivateInactive: false }));
     await assertSucceeds(getDocs(collection(dbFor('legacy'), 'logs')));
@@ -333,6 +360,14 @@ test('盤點僅開放時可更新白名單欄位，操作者必須是核准成�
     const valid = { Status: 'Checked', Checked_By: 'user', Checked_By_Student_ID: 'user-student',
         Updated_By_UID: 'user', Updated_By_Student_ID: 'user-student', Updated_At: new Date().toISOString() };
     await assertSucceeds(updateDoc(ref, valid));
+    await seed({'members/helper-student':member('helper'), 'member_access/helper':access('helper')});
+    const other = doc(dbFor('helper'),'inventory/test');
+    const undo = {...valid, Status:'Pending',Checked_By:null,Checked_By_Student_ID:null};
+    const actor = {Updated_By_UID:'helper',Updated_By_Student_ID:'helper-student'};
+    await assertFails(updateDoc(other,{...undo,...actor}));
+    await assertFails(updateDoc(other,{...valid,...actor,Checked_By:'helper', Checked_By_Student_ID:'helper-student'}));
+    await assertSucceeds(updateDoc(ref,undo));
+    await assertSucceeds(updateDoc(ref,valid));
     for (const patch of [{ Updated_By_UID: 'admin' }, { Updated_By_Student_ID: 'admin-student' },
         { Purchase_Price: 0 }, { Personal_Remark: 'x'.repeat(501) }, { Location: 100 }]) {
         await assertFails(updateDoc(ref, { ...valid, ...patch }));
@@ -370,6 +405,14 @@ test('未完成的值日不能提交；完整提交後不得由成員再次修�
     await updateDoc(ref, { supplies: fullSupplies });
     await assertSucceeds(updateDoc(ref, submit));
     await assertFails(updateDoc(ref, { note: 'after submission' }));
+});
+test('耗材明細可在提交時補記清點，但不可順便代填未完成的清潔', async () => {
+    const ref = doc(dbFor('user'), 'duty_records', week);
+    const submit = { status:'submitted', submitted:true, submitted_at:new Date().toISOString(), 'cleaning.supply_check':true };
+    await updateDoc(ref, {cleaning:{...fullCleaning,water:false,supply_check:false}, supplies:fullSupplies});
+    await assertFails(updateDoc(ref,{...submit,'cleaning.water':true}));
+    await updateDoc(ref,{'cleaning.water':true});
+    await assertSucceeds(updateDoc(ref,submit));
 });
 test('停用 detergent 後，新清單及舊清單未清點或待叫貨的 detergent 都不阻擋提交', async () => {
     for (const value of [undefined, null, false, 'needs_order']) {
@@ -438,10 +481,10 @@ test('新版學號移轉 helper 原子更新 UID、私有成員與共用名錄�
 });
 
 test('原有未核准綁定不能藉學號轉移取得授權', async () => {
-    await seed({ 'members/legacy-student': member('legacy') });
+    await seed({ 'members/r15999002': member('legacy') });
     const admin = dbFor('admin');
     await assert.rejects(runTransaction(admin, async tx => {
-        const snapshot = await tx.get(doc(admin, 'members/legacy-student'));
+        const snapshot = await tx.get(doc(admin, 'members/r15999002'));
         await syncApprovedMemberTransfer(tx, admin, snapshot.data(), { ...snapshot.data(), Student_ID: 'new-student' }, 'admin');
     }), /尚未完成授權核對/);
 });
@@ -597,13 +640,15 @@ test('接受與取消同時操作只有一個結果，重複接受不會重複�
     assert.equal((await getDoc(doc(admin, 'duty_events/invitation'))).exists(), invite.status === 'accepted');
 });
 
-test('A→B→Admin 的接受鏈保留原輪值 A，順延仍由 A 承接', async () => {
+test('B 不能轉派第三人，只能邀請 A 接回，順延仍由 A 承接', async () => {
     const week = await inviteFixture();
     await respondDutyAssistance(dbFor('helper'), { requestId: 'invitation', action: 'accepted', studentId: 'helper-student' });
-    await inviteDutyAssistance(dbFor('helper'), { requestId: 'chain', week, fromStudent: 'helper-student', toStudent: 'admin-student' });
-    await respondDutyAssistance(dbFor('admin'), { requestId: 'chain', action: 'accepted', studentId: 'admin-student' });
+    await assert.rejects(inviteDutyAssistance(dbFor('helper'), { requestId: 'chain', week, fromStudent: 'helper-student', toStudent: 'admin-student' }), /接回/);
+    await inviteDutyAssistance(dbFor('helper'), { requestId: 'back', week, fromStudent: 'helper-student', toStudent: 'user-student' });
+    assert.equal((await getDoc(doc(dbFor('admin'), 'duty_records', week))).data().assigned_to, 'helper-student');
+    await respondDutyAssistance(dbFor('user'), { requestId: 'back', action: 'accepted', studentId: 'user-student' });
     const r = (await getDoc(doc(dbFor('admin'), 'duty_records', week))).data();
-    assert.equal(r.assigned_to, 'admin-student'); assert.equal(r.scheduled_to, 'user-student');
+    assert.equal(r.assigned_to, 'user-student'); assert.equal(r.scheduled_to, 'user-student');
     assert.equal(r.assignment_revision, 2);
     const next = getDutyWeekId(Date.parse(`${week}T00:00:00+08:00`) + 7 * 86400000);
     await saveApprovedDutyAssignment(dbFor('admin'), next, duty(next, 'user-student', { assignment_source: 'carryover', carried_from: week }), { carryFrom: week });
@@ -615,7 +660,7 @@ test('刪除受邀成員後能另邀有效成員；不能邀自己或未核准�
     await revokeApprovedMembership(dbFor('admin'), 'helper-student', 'admin', { deleteMember: true });
     await assertSucceeds(inviteDutyAssistance(dbFor('user'), { requestId: 'replacement', week, fromStudent: 'user-student', toStudent: 'admin-student' }));
     await assert.rejects(inviteDutyAssistance(dbFor('user'), { requestId: 'self', week, fromStudent: 'user-student', toStudent: 'user-student' }), /自己/);
-    await assert.rejects(inviteDutyAssistance(dbFor('user'), { requestId: 'unapproved', week, fromStudent: 'user-student', toStudent: 'unbound' }));
+    await assert.rejects(inviteDutyAssistance(dbFor('user'), { requestId: 'unapproved', week, fromStudent: 'user-student', toStudent: 'r15999001' }));
 });
 
 test('邀請不能夾帶另一週的指標，也不能把舊週偽裝成目前週', async () => {

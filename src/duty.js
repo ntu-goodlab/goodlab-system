@@ -434,35 +434,42 @@ export const dutyModule = {
         const calculatedNextPerson = this._getNextDutyMember(roster, scheduledTo);
         const nextAssignedTo = nextWeekRecord?.assigned_to || nextWeekRecord?.scheduled_to;
         const nextPerson = nextAssignedTo
-            ? roster.find(m => m.Student_ID === nextAssignedTo) || calculatedNextPerson
+            ? this.data.members.find(m => m.Student_ID === nextAssignedTo) || { Student_ID: nextAssignedTo, Name_Ch: nextAssignedTo }
             : calculatedNextPerson;
         const carryoverStatusHtml = carryoverFrom
             ? `<span class="status-badge status-badge-warning"><i class="ph ph-arrow-bend-down-right" aria-hidden="true"></i> 上週未完成，已順延${carryoverCount > 1 ? ` ${carryoverCount} 週` : ''}</span>`
             : '';
-        const assignmentStatusHtml = assignedTo !== scheduledTo
-            ? `<span class="status-badge status-badge-warning">代班：原排定 ${escapeDutyHtml(scheduledMember?.Name_Ch || scheduledTo)}</span>`
-            : ['admin', 'manual'].includes(record?.assignment_source)
-                ? '<span class="status-badge status-badge-info">Admin 對齊</span>'
-                : '<span class="status-badge">依輪值排定</span>';
-        const nextAssignmentStatusHtml = nextWeekRecord
-            ? ['admin', 'manual'].includes(nextWeekRecord.assignment_source)
-                ? '<span class="status-badge status-badge-info">Admin 指定</span>'
-                : '<span class="status-badge">已建立</span>'
-            : '<span class="status-badge">依輪值順序自動接續</span>';
-
-        // 輪值順序列表
-        const rosterHtml = roster.map(m => {
-            let cls = 'duty-roster-item';
-            if (m.Student_ID === assignedTo) cls += ' current';
-            else if (nextPerson && m.Student_ID === nextPerson.Student_ID) cls += ' next';
-            return `<li class="${cls}">${escapeDutyHtml(m.Name_Ch)}</li>`;
+        const originalName = escapeDutyHtml(scheduledMember?.Name_Ch || scheduledTo);
+        const substitution = assignedTo !== scheduledTo;
+        const assignedNext = ['admin','manual'].includes(nextWeekRecord?.assignment_source);
+        const rosterHtml = roster.map((m, index) => {
+            const current = m.Student_ID === scheduledTo;
+            const next = m.Student_ID === nextPerson?.Student_ID;
+            const sameName = roster.some(other => other !== m && other.Name_Ch === m.Name_Ch);
+            return `<li class="${current ? 'is-current' : ''}">
+                <span class="rotation-number">${String(index + 1).padStart(2, '0')}</span>
+                <span>${escapeDutyHtml(m.Name_Ch || m.Student_ID)}${sameName ? `<small>${escapeDutyHtml(m.Student_ID)}</small>` : ''}</span>
+                ${current || next ? `<strong>${current ? (substitution ? '本週原排' : '本週') : '下一位'}</strong>` : ''}
+            </li>`;
         }).join('');
+        const rotationCard = `<dialog id="rotation-card" aria-labelledby="rotation-title">
+            <header><h3 id="rotation-title">輪值順序</h3>
+                <button type="button" aria-label="關閉輪值順序" class="btn btn-secondary btn-sm" data-close-rotation>×</button>
+            </header>
+            <div class="rotation-body">
+                <div class="rotation-week"><span>本週</span><b>${escapeDutyHtml(member.Name_Ch)}${substitution ? '代做' : ''}</b><time>${escapeDutyHtml(formatDutyHistoryRange(weekId))}</time></div>
+                <div class="rotation-week"><span>${assignedNext || submitted ? '下週' : '完成後下一位'}</span><b>${escapeDutyHtml(nextPerson?.Name_Ch || '尚未排定')}</b><time>${escapeDutyHtml(formatDutyHistoryRange(nextWeekId))}</time></div>
+                ${!submitted && !assignedNext ? `<p>本週若未完成，下週由${originalName}順延。</p>` : ''}
+                <ol>${rosterHtml}</ol>
+            </div>
+        </dialog>`;
 
         // 清潔 checklist
-        const cleaningHtml = DUTY_CLEANING_TASKS.map(task => {
+        const cleaningTasks = DUTY_CLEANING_TASKS.filter(t => t.id !== 'supply_check');
+        const cleaningHtml = cleaningTasks.map(task => {
             const checked = record && record.cleaning && record.cleaning[task.id] ? 'checked' : '';
             const disabled = !canEdit || (record && record.submitted) ? 'disabled' : '';
-            return `<li class="duty-cleaning-item">
+            return `<li class="duty-cleaning-item" id="task-${task.id}">
                 <input type="checkbox" ${checked} ${disabled}
                     aria-label="完成${escapeDutyHtml(task.name)}"
                     onchange="app.toggleDutyItem('cleaning', '${task.id}', this.checked)">
@@ -518,7 +525,7 @@ export const dutyModule = {
                 ? '<span class="duty-supply-legacy-status"><i class="ph ph-info" aria-hidden="true"></i>已清點（舊版未區分）</span>'
                 : '';
 
-            return `<li class="duty-supply-item">
+            return `<li class="duty-supply-item" id="task-${item.id}">
                 <div class="duty-item-content">
                     <div class="duty-item-heading">
                         <span class="duty-item-name">${item.name}</span>${tooltipHtml}
@@ -560,12 +567,14 @@ export const dutyModule = {
             : '';
 
         // 提交按鈕
-        let submitBtnHtml = '';
+        let submitBtnHtml = '', progress = '';
         if (canEdit && !submitted) {
-            const missing = [
-                ...DUTY_CLEANING_TASKS.filter(item => !record?.cleaning?.[item.id]).map(item => item.name),
-                ...DUTY_SUPPLY_ITEMS.filter(item => !isDutySupplyReadyForSubmit(record?.supplies?.[item.id])).map(item => item.name)
-            ];
+            const cleaning = cleaningTasks.filter(item => !record?.cleaning?.[item.id]);
+            const supplies = DUTY_SUPPLY_ITEMS.filter(item => !isDutySupplyReadyForSubmit(record?.supplies?.[item.id]));
+            const missing = [...cleaning, ...supplies].map(item => item.name);
+            progress = missing.length ? `<div class="duty-jumps"><strong>待完成</strong>
+                ${[...cleaning, ...supplies].map(item => `<button type="button" class="btn btn-secondary btn-sm" data-jump="task-${item.id}">${escapeDutyHtml(item.name)}${record?.supplies?.[item.id] === 'needs_order' ? ' · 待叫貨' : ''}</button>`).join('')}</div>` :
+                '<div class="duty-jumps"><button type="button" class="btn btn-primary" data-jump="btn-submit-duty">已完成清單，前往提交</button></div>';
             submitBtnHtml = `<section class="duty-completion" aria-label="提交本週工作"><div><strong>${missing.length ? '完成清單後再提交' : '本週工作已備妥'}</strong><p id="duty-submit-summary" class="duty-submit-summary" role="status">${missing.length
                 ? `還有 ${missing.length} 項待完成：${missing.map(escapeDutyHtml).join('、')}`
                 : '提交後會封存本週紀錄。'}</p></div><button type="button" class="btn btn-primary" id="btn-submit-duty" onclick="app.submitDuty()" aria-describedby="duty-submit-summary" ${missing.length ? 'disabled' : ''}>
@@ -582,26 +591,24 @@ export const dutyModule = {
                <button class="btn btn-secondary btn-sm" onclick="app.openNextDutyModal()"><i class="ph ph-calendar-plus" aria-hidden="true"></i> 設定下週值日生</button>`
             : '';
 
+        const keepRotation = container.querySelector('#rotation-card')?.open;
         container.innerHTML = `
-            <div class="duty-card">
-                <div class="duty-card-header">
-                    <h3><i class="ph ph-calendar-check" style="color:var(--primary);"></i> 本週值日生：${escapeDutyHtml(member.Name_Ch)}</h3>
-                    ${adminDutyButtonsHtml ? `<div class="toolbar-actions">${adminDutyButtonsHtml}</div>` : ''}
+            <section class="duty-card duty-week">
+                <div class="duty-week-head">
+                    <div class="duty-week-title">
+                        <h3>本週值日生：${escapeDutyHtml(member.Name_Ch)}</h3>
+                        <button type="button" id="rotation-toggle" aria-haspopup="dialog" aria-controls="rotation-card"><i class="ph ph-list-numbers" aria-hidden="true"></i>輪值順序</button>
+                    </div>
+                    <div id="duty-action-slot"></div>
                 </div>
-                <div style="display:flex; gap:16px; flex-wrap:wrap; align-items:center;">
-                    <div><strong>週期：</strong>${weekId} 起</div>
-                    ${carryoverStatusHtml}
-                    ${assignmentStatusHtml}
-                    <div><strong>完成後下一位：</strong>${nextPerson ? `${escapeDutyHtml(nextPerson.Name_Ch)}（${escapeDutyHtml(nextWeekId)} 起）` : '-'}</div>
-                    ${nextAssignmentStatusHtml}
-                </div>
-                ${!submitted ? `<p class="duty-rotation-help">${this.approvedAccessEnabled ? '未完成將由原輪值者自動順延；完成後輪到下一位。代做只限本週，下週如需協助請重新邀請。' : '若本週仍未提交，系統會保留原輪值順序，並由本週值日生順延至下一週。'}</p>` : ''}
-            </div>
-
-            <div class="duty-card">
-                <div class="duty-card-header"><h3><i class="ph ph-list-numbers" aria-hidden="true"></i> 輪值順序</h3></div>
-                <ul class="duty-roster-list">${rosterHtml}</ul>
-            </div>
+                ${substitution ? `<p class="duty-delegate">本週代做 · 原輪值 ${originalName}</p>` : ''}
+                ${carryoverStatusHtml}
+                <div id="duty-actions"></div>
+                ${progress}
+                <div id="duty-access-warning" data-current="${escapeDutyHtml(assignedTo)}" data-next="${escapeDutyHtml(nextPerson?.Student_ID || '')}" hidden></div>
+                ${adminDutyButtonsHtml ? `<div class="toolbar-actions">${adminDutyButtonsHtml}</div>` : ''}
+            </section>
+            ${rotationCard}
 
             ${canEdit || this.approvedAccessEnabled ? `
             <div class="duty-card">
@@ -645,6 +652,23 @@ export const dutyModule = {
             </section>
         `;
 
+        const rotation = container.querySelector('#rotation-card');
+        const toggle = container.querySelector('#rotation-toggle');
+        toggle.onclick = () => rotation.showModal();
+        rotation.querySelector('[data-close-rotation]').onclick = () => rotation.close();
+        rotation.onclick = event => {
+            if (event.target !== rotation) return;
+            const box = rotation.getBoundingClientRect();
+            if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) rotation.close();
+        };
+        rotation.onclose = () => toggle.focus({preventScroll:true});
+        if (keepRotation) rotation.showModal();
+        container.querySelectorAll('[data-jump]').forEach(btn => btn.onclick = () => {
+            const target = document.getElementById(btn.dataset.jump);
+            if (!target) return;
+            target.scrollIntoView({block:'center'});
+            (target.querySelector('input:checked, input') || target).focus({preventScroll:true});
+        });
         restoreFormDrafts(container, drafts);
         const restoredNote = container.querySelector('#duty-note');
         if (restoredNote && !restoredNote.disabled && restoredNote.value !== noteValue) {
@@ -688,7 +712,9 @@ export const dutyModule = {
             const status = getDutyHistoryStatus(record, currentWeekId);
             const assignedTo = record.assigned_to || record.scheduled_to || '';
             const name = this.getMemberName(assignedTo);
-            const matchesSearch = !search || `${name} ${assignedTo}`.toLocaleLowerCase('zh-TW').includes(search);
+            const scheduled = record.scheduled_to || '';
+            const matchesSearch = !search || [name, assignedTo, scheduled, scheduled && this.getMemberName(scheduled)]
+                .some(value => String(value || '').toLocaleLowerCase('zh-TW').includes(search));
             const matchesStatus = statusFilter === 'all' || status.key === statusFilter;
             return matchesSearch && matchesStatus;
         });
@@ -729,8 +755,8 @@ export const dutyModule = {
                 <summary>
                     <span class="duty-history-summary-main">
                         <strong class="duty-history-range">${escapeDutyHtml(formatDutyHistoryRange(weekId))}</strong>
-                        <span class="duty-history-person">${escapeDutyHtml(name)}</span>
-                        <span class="duty-history-preview">${escapeDutyHtml(supplyPreview)}</span>
+                        <span class="duty-history-person">${escapeDutyHtml(name)}${record.scheduled_to && record.scheduled_to !== assignedTo ? '代做' : ''}</span>
+                        <span class="duty-history-preview">${record.scheduled_to && record.scheduled_to !== assignedTo ? `原輪值：${escapeDutyHtml(this.getMemberName(record.scheduled_to))} · ` : ''}${escapeDutyHtml(supplyPreview)}</span>
                     </span>
                     <span class="duty-history-status duty-history-status-${status.className}">
                         <i class="ph ${status.icon}" aria-hidden="true"></i>${status.label}
@@ -738,7 +764,6 @@ export const dutyModule = {
                     <i class="ph ph-caret-down duty-history-caret" aria-hidden="true"></i>
                 </summary>
                 <div class="duty-history-detail">
-                    ${record.scheduled_to && record.scheduled_to !== assignedTo ? `<p>原輪值：${escapeDutyHtml(this.getMemberName(record.scheduled_to))}；代做：${escapeDutyHtml(name)}</p>` : ''}
                     ${this.renderDutyEventHistory?.(weekId) || ''}
                     <div class="duty-history-submitted">
                         <span>提交時間</span>
@@ -834,6 +859,7 @@ export const dutyModule = {
         try {
             await updateDoc(doc(db, 'duty_records', weekId), {
                 [`supplies.${itemId}`]: status,
+                'cleaning.supply_check': DUTY_SUPPLY_ITEMS.every(item => isDutySupplyReadyForSubmit(record.supplies[item.id])),
                 updated_at: new Date().toISOString()
             });
         } catch (error) {
@@ -894,7 +920,7 @@ export const dutyModule = {
         }
 
         // 檢查是否全部勾選
-        const allCleaning = DUTY_CLEANING_TASKS.every(t => record.cleaning && record.cleaning[t.id]);
+        const allCleaning = DUTY_CLEANING_TASKS.every(t => t.id === 'supply_check' || record.cleaning?.[t.id]);
         const allSuppliesSelected = DUTY_SUPPLY_ITEMS.every(item => isDutySupplyStatusSelected(record.supplies?.[item.id]));
         const pendingSupplies = DUTY_SUPPLY_ITEMS.filter(item => (
             normalizeDutySupplyStatus(record.supplies?.[item.id]) === 'needs_order'
@@ -932,6 +958,7 @@ export const dutyModule = {
                 scheduled_to: scheduledTo,
                 note,
                 status: 'submitted',
+                'cleaning.supply_check': true,
                 submitted: true,
                 submitted_at: new Date().toISOString(),
                 ...(this.approvedAccessEnabled ? { submitted_by: this.currentMember.Student_ID } : {}),

@@ -1,8 +1,9 @@
 import { auth, db, doc, onSnapshot, onAuthStateChanged } from './firebase.js';
 import { createApprovedSession } from './approved-session.js';
-import { requestApprovedMembership, approveMembershipRequest } from './approved-member-access.js';
+import { reviseRequest, requestApprovedMembership, approveMembershipRequest } from './approved-member-access.js';
 import { escapeHtml } from './utils.js';
 import { approvalState } from './approval-state.js';
+import { syncDemoEntry } from './demo-entry.js';
 
 export const approvedAuthModule = {
     approvedAccessEnabled: true,
@@ -25,6 +26,7 @@ export const approvedAuthModule = {
                         const element = document.getElementById(id); if (element) element.replaceChildren();
                     }
                 }
+                if (state.role === 'Guest') this.activePage = 'welcome';
                 this.syncRealtimeListeners(state.role);
                 this.syncDutyAssistance?.(state);
                 if (state.role === 'Guest' || priorRole === 'Admin' && state.role !== 'Admin') {
@@ -43,6 +45,8 @@ export const approvedAuthModule = {
             this.membersLoaded = false;
             this._ownRequestStop?.(); this._ownRequestStop = null;
             this._ownAccessRequest = null;
+            this._editingRequest = false;
+            document.getElementById('join-student-id')?.remove();
             if (!user) return;
             try {
                 const token = await user.getIdTokenResult();
@@ -53,7 +57,10 @@ export const approvedAuthModule = {
                 if (token.signInProvider === 'google.com' && token.claims.email_verified === true) {
                     this._ownRequestStop = onSnapshot(doc(db, 'access_requests', user.uid), snapshot => {
                         if (current !== identityEpoch) return;
-                        this._ownAccessRequest = snapshot.exists() ? snapshot.data() : null;
+                        const incoming = snapshot.exists() ? snapshot.data() : null;
+                        if (this._ownAccessRequest?.student_id !== incoming?.student_id ||
+                            this._ownAccessRequest?.return_reason !== incoming?.return_reason) this._editingRequest = false;
+                        this._ownAccessRequest = incoming;
                         this.renderJoinRequest();
                     }, () => { if (current === identityEpoch) this.renderJoinRequest(); });
                 }
@@ -66,6 +73,7 @@ export const approvedAuthModule = {
     },
     checkUserRole() {
         const state = this._approvedState || { status: 'checking', role: 'Guest' };
+        syncDemoEntry(this);
         const loggedIn = Boolean(this.currentUser);
         document.getElementById('btn-login')?.classList.toggle('hidden', loggedIn);
         document.getElementById('btn-logout')?.classList.toggle('hidden', !loggedIn);
@@ -88,28 +96,69 @@ export const approvedAuthModule = {
     renderJoinRequest() {
         const host = document.querySelector('#bind-modal .modal-body');
         if (!host || !this.currentUser || this.currentRole !== 'Guest') return;
-        // Preserve a typed student ID across access and request watcher updates.
-        const draft = document.getElementById('join-student-id')?.value || this._ownAccessRequest?.student_id || '';
-        const error = this._approvedState?.status === 'error';
-        const hasEntry = Boolean(this._approvedState?.entry);
-        host.innerHTML = `<p>${error ? '暫時無法確認使用權限，請重新登入後再試。' : hasEntry
-            ? '帳號已有授權紀錄，但身分或在學狀態不一致，請聯絡管理員核對。'
-            : '請填寫學號送出申請，由管理員核對 Google 帳號後開通。既有成員若尚未完成遷移，請先聯絡管理員。'}</p>
-            <div class="bind-account"><i class="ph ph-google-logo" aria-hidden="true"></i><span><small>目前登入帳號</small><strong>${escapeHtml(this.currentUser.email || '')}</strong></span></div>
-            ${!error && !hasEntry ? `<div class="form-group"><label for="join-student-id">學號</label><input id="join-student-id" maxlength="128" value="${escapeHtml(draft)}" autocomplete="off"></div>
-            <p role="status">${this._ownAccessRequest ? '申請已送出，等待管理員核對。' : '送出申請不會立即取得實驗室資料權限。'}</p>
-            <button class="btn btn-primary" id="join-submit" type="button" onclick="app.submitBinding()">${this._ownAccessRequest ? '更新申請' : '送出申請'}</button>` : ''}`;
+        const user = this.currentUser, req = this._ownAccessRequest;
+        const canApply = this._approvedState?.status !== 'error' && !this._approvedState?.entry;
+        const editing = !req || req.return_reason || this._editingRequest;
+        const draft = document.getElementById('join-student-id')?.value ?? req?.student_id ?? '';
+        const title = !canApply ? '無法確認會員資格，請重新登入或聯絡管理員。'
+            : req?.return_reason ? '請更正後重新送出'
+            : req && !editing ? '申請已送出，等待管理員核對。'
+            : req ? '更正學號' : '請填寫學號，由管理員核對 Google 帳號後開通。';
+        host.innerHTML = `<p role="status"><strong>${title}</strong></p>
+            <p>目前登入帳號　${escapeHtml(user.email || '')}</p>
+            ${canApply && req ? `<p>申請學號　${escapeHtml(req.student_id)}</p>` : ''}
+            ${canApply && req?.return_reason ? `<p role="alert">管理員留言　${escapeHtml(req.return_reason)}</p>` : ''}
+            ${canApply && editing ? `<div class="form-group"><label for="join-student-id">學號</label>
+            <input id="join-student-id" maxlength="32" value="${escapeHtml(draft)}" autocomplete="off" autocapitalize="none" placeholder="例如 r15999001">
+            <small>特殊身分或原帳號無法登入，請聯絡管理員。</small></div>
+            <button class="btn btn-primary" id="join-submit" type="button">${req ? '更新申請' : '送出申請'}</button>`
+            : canApply ? '<button class="btn btn-primary" id="join-edit" type="button">更正學號</button>' : ''}
+            ${canApply && req ? '<button class="btn btn-secondary" id="join-withdraw" type="button">撤回申請</button>' : ''}
+            <p role="alert" id="join-error"></p>`;
+        const input = host.querySelector('#join-student-id'), send = host.querySelector('#join-submit');
+        if (send) {
+            const check = () => { send.disabled = !!this._requestBusy || (!!req && !req.return_reason && input.value.trim().toLowerCase() === req.student_id); };
+            check();
+            input.oninput = check;
+            input.onkeydown = e => {
+                if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); send.click(); }
+            };
+            send.onclick = () => this.submitBinding();
+        }
+        host.querySelector('#join-edit')?.addEventListener('click', () => {
+            this._editingRequest = true;
+            this.renderJoinRequest();
+            document.getElementById('join-student-id')?.focus();
+        });
+        host.querySelector('#join-withdraw')?.addEventListener('click', async () => {
+            if (this._requestBusy || !confirm('撤回這筆網站會員申請？之後仍可重新申請。')) return;
+            this._requestBusy = true;
+            try { await reviseRequest(db, user.uid, req); }
+            catch (e) { this.showNotification(e.message, 'error'); }
+            finally { this._requestBusy = false; this.renderJoinRequest(); }
+        });
     },
     async submitBinding() {
         const user = this.currentUser;
-        const studentId = document.getElementById('join-student-id')?.value.trim().toLowerCase();
+        const input = document.getElementById('join-student-id');
         const button = document.getElementById('join-submit');
-        if (button) button.disabled = true;
+        if (!input || !button || button.disabled || this._requestBusy) return;
+        this._requestBusy = button.disabled = true;
+        input.disabled = true;
         try {
-            await requestApprovedMembership(db, user, studentId);
-            if (this.currentUser?.uid === user.uid) this.showNotification('申請已送出，請等待管理員核對。', 'success');
-        } catch (error) { this.showNotification(error.message, 'error'); }
-        finally { if (button) button.disabled = false; }
+            await requestApprovedMembership(db, user, input.value.trim().toLowerCase());
+            this._editingRequest = false;
+        } catch (error) {
+            if (user.uid === this.currentUser?.uid) {
+                const alert = document.getElementById('join-error');
+                if (alert) alert.textContent = error.message;
+                input.disabled = false;
+                input.focus();
+            }
+        } finally {
+            this._requestBusy = button.disabled = input.disabled = false;
+            if (!button.isConnected && user.uid === this.currentUser?.uid) this.renderJoinRequest();
+        }
     },
     openAccessRequests() {
         if (this.currentRole !== 'Admin') return;
@@ -121,7 +170,7 @@ export const approvedAuthModule = {
     renderAccessRequestNotice() {
         const count = this.currentUser && this.currentRole === 'Admin'
             && this._approvedState?.status === 'ready' && this.realtimeLoadState.access_requests === 'loaded'
-            ? this.data.access_requests.length : 0;
+            ? this.data.access_requests.filter(r => !r.return_reason).length : 0;
         document.querySelectorAll('.access-request-count').forEach(badge => badge.remove());
         let notice = document.getElementById('access-request-notice');
         if (!count) { notice?.remove(); return; }
@@ -151,7 +200,7 @@ export const approvedAuthModule = {
             panel.tabIndex = -1;
             document.getElementById('page-members')?.prepend(panel);
         }
-        const requests = this.data.access_requests || [];
+        const requests = (this.data.access_requests || []).filter(r => !r.return_reason);
         panel.classList.toggle('access-requests-pending', requests.length > 0);
         panel.innerHTML = '<h3>帳號開通申請</h3><p>先向本人核對學號與 Google 帳號。首次開通為一般成員；管理權限請另行設定。</p>';
         if (requests.length) panel.querySelector('h3').textContent = `帳號開通申請（${requests.length} 筆待核准）`;
@@ -196,7 +245,19 @@ export const approvedAuthModule = {
                 });
                 document.body.append(modal);
             });
-            row.append(text, button); panel.append(row);
+            const back = document.createElement('button');
+            back.type = 'button';
+            back.className = 'btn btn-secondary btn-sm';
+            back.textContent = '退回更正';
+            back.onclick = async () => {
+                const reason = prompt('請填寫學生會看到的更正原因（限 160 字）', '請確認學號及使用的 Google 帳號。')?.trim();
+                if (!reason) return;
+                if (reason.length > 160) return this.showNotification('原因請控制在 160 字內。','warning');
+                back.disabled = true;
+                try { await reviseRequest(db, request._id, request, reason); }
+                catch (e) { this.showNotification(e.message, 'error'); back.disabled = false; }
+            };
+            row.append(text, button, back); panel.append(row);
         }
     }
 };

@@ -167,3 +167,11 @@ npx firebase deploy --only firestore:rules --config firebase.production.json --p
 Pages / Firestore 規則 / 資料 / GAS 各自的發布狀態與證據
 已知風險、可用的復原版本、下一步與需要誰決定的事項
 ```
+
+## 管理員使用說明 → 學生示範
+
+- 先執行 npm run build，再執行 npm run preview:approved，以 ?role=admin 開啟本機預覽。正式站使用已核准的 Active Admin 身分，沒有網址切換身分的功能。
+- 每次 build 都由 scripts/student-demo.mjs 以同一份頁面與程式建置 dist/student-demo.json。這是公開靜態資源，僅入口限管理員，禁止放入正式帳戶或非公開資料。src/demo-entry.js 使用獨立 sandbox，禁止開放 allow-same-origin。示範使用 preview-firebase 假資料和公開論文，退出即清除，不會登入 Google、寄信或寫入正式資料。
+- 改動登入、值日或導覽時，確認建置保護檢查通過，並實測新生 r15999001 申請與核准、論文搜尋、林同學邀請陳同學而後切換回覆、進度保留與執行紀錄、退出回到原帳號。另確認 User 和 Guest 無入口。示範情境與測試資料仍須配合新流程維護。
+
+- 正式 Firestore 另有獨立維護的規則。發布前先比對線上版本，保留主線未包含的區段，通過合併後的模擬測試再發布。勿直接覆蓋整份規則。

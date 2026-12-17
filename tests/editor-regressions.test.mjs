@@ -468,7 +468,7 @@ test('儲存進度、填日期結案、撤銷日期及舊紀錄缺日期', async
     runTransaction: (_db,fn) => fn({get:()=>({exists:()=>true,data:()=>app.editingLog}),
         set:(_ref,payload)=>written.push(payload)})};
     const app = loadModule('logs.js','logsModule',context);
-    Object.assign(app,{currentRole:'Admin',editingLog:{Status:'Open',Urgency:2},
+    Object.assign(app,{currentRole:'Admin',data:{instruments:[{Instrument_ID:'I1'}]},editingLog:{Status:'Open',Urgency:2},
         formatDateForInput:()=> '2026-12-13',closeModal(){},showNotification(){}});
     await app.saveLog();
     assert.equal(written[0].Status,'Open');
