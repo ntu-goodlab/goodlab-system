@@ -291,7 +291,9 @@ export const inventoryModule = {
                             checkerName = checker?.Name_Ch || '已盤點';
                         }
                         
-                        return `<button type="button" class="inventory-check ${isChecked ? 'is-checked' : ''}" data-inv-status="${escapeHtml(row.Status)}" data-prop-id="${escapeHtml(row.Property_ID)}" ${canEdit ? '' : 'disabled'}><span>${titleText}</span><small>${canEdit ? (isChecked ? '撤銷盤點' : '標記已盤點') : '盤點已關閉'}</small>${checkerName ? `<small>${escapeHtml(checkerName)}</small>` : ''}</button>`;
+                        const locked = isChecked && this.currentRole !== 'Admin' && (row.Checked_By !== this.currentUser?.uid ||
+                            (row.Checked_By_Student_ID && row.Checked_By_Student_ID !== this.currentMember?.Student_ID));
+                        return `<button type="button" class="inventory-check ${isChecked ? 'is-checked' : ''}" data-inv-status="${escapeHtml(row.Status)}" data-prop-id="${escapeHtml(row.Property_ID)}" ${canEdit && !locked ? '' : 'disabled'}><span>${titleText}</span><small>${locked ? '異動請找管理員' : canEdit ? (isChecked ? '撤銷盤點' : '標記已盤點') : '盤點已關閉'}</small>${checkerName ? `<small>${escapeHtml(checkerName)}</small>` : ''}</button>`;
                     }
                 },
                 { width: '150px', className: 'inventory-desktop-only', render: row => `<strong style="font-family: monospace;">${escapeHtml(row.Property_ID)}</strong>` },
@@ -365,6 +367,17 @@ export const inventoryModule = {
             return;
         }
         const newStatus = currentStatus === 'Checked' ? 'Pending' : 'Checked';
+        const previous = this.data.inventory.find(item => item.Property_ID === propId);
+        if (!previous) return;
+        const undo = newStatus === 'Pending';
+        const override = undo && (previous.Checked_By !== this.currentUser.uid ||
+            (previous.Checked_By_Student_ID && previous.Checked_By_Student_ID !== this.currentMember?.Student_ID));
+        if (override && this.currentRole !== 'Admin') return;
+        let reason = '';
+        if (override) {
+            reason = prompt(`撤銷 ${propId}（${this.getMemberName(previous.Checked_By_Student_ID) || '原盤點人不明'}）的盤點，請填寫原因`)?.trim();
+            if (!reason || reason.length > 160) return this.showNotification('沒有撤銷。原因須為 1 至 160 字。','warning');
+        } else if (undo && !confirm(`確定撤銷 ${propId} 的盤點？`)) return;
         const checkedBy = newStatus === 'Checked' ? this.currentUser.uid : null;
         const checkedByStudentId = newStatus === 'Checked' ? (this.currentMember?.Student_ID || '') : null;
         try {
@@ -372,9 +385,13 @@ export const inventoryModule = {
                 const settings = (await tx.get(doc(db, 'inventory', '_SETTINGS_'))).data();
                 const ref = doc(db, 'inventory', propId);
                 const row = await tx.get(ref);
-                if (settings?.resetId || row.data()?.Status !== currentStatus) throw Error('盤點狀態已變更，請重新確認。');
+                if (!settings?.IsOpen || settings.resetId || row.data()?.Status !== currentStatus ||
+                    row.data()?.Checked_By !== previous.Checked_By || row.data()?.Checked_By_Student_ID !== previous.Checked_By_Student_ID ||
+                    (undo && this.currentRole !== 'Admin' && (row.data().Checked_By !== this.currentUser.uid ||
+                        (row.data().Checked_By_Student_ID && row.data().Checked_By_Student_ID !== this.currentMember?.Student_ID)))) throw Error('盤點狀態已變更，請重新確認。');
                 tx.update(ref, {
                 Status: newStatus,
+                ...(override ? {Last_Admin_Undo:{reason, student: previous.Checked_By_Student_ID || '', by:this.currentUser.uid, at:new Date().toISOString()}} : {}),
                 Checked_By: checkedBy,
                 Checked_By_Student_ID: checkedByStudentId,
                 Updated_By_UID: this.currentUser?.uid || '',

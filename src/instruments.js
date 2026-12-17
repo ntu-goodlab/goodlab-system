@@ -1,3 +1,4 @@
+import { equipmentState } from './equipment-state.js';
 import { assetIndex, matchesAsset } from './asset-search.js';
 /**
  * GOODLAB — 儀器管理模組
@@ -113,8 +114,8 @@ export const instrumentsModule = {
                 { 
                     width: '80px', align: 'center', 
                     render: row => {
-                        const color = row.Is_Active ? 'var(--success)' : 'var(--danger)';
-                        const title = row.Is_Active ? '正常運作' : '報廢停用';
+                        const title = equipmentState(row, this.data.logs, this.realtimeLoadState.logs === 'loaded');
+                        const color = ['正常運作','可使用（追蹤中）'].includes(title) ? 'var(--success)' : 'var(--danger)';
                         return `<span class="instrument-status" style="color:${color}"><i class="ph-fill ph-circle" aria-hidden="true"></i>${title}</span>`;
                     } 
                 },
@@ -164,11 +165,13 @@ export const instrumentsModule = {
         document.querySelectorAll('.sub-row').forEach(el => el.remove());
 
         // 從記憶體中過濾該儀器的所有 logs (零延遲、不消耗 Firebase 讀取數)
-        const logs = this.data.logs.filter(log => log.Instrument_ID === instData.Instrument_ID);
+        const logs = this.data.logs.filter(log => log.Instrument_ID === instData.Instrument_ID)
+            .sort((a,b) => String(b.Date_Reported || '').localeCompare(String(a.Date_Reported || '')));
         
         // 組合子面板 HTML
         let logsHtml = `<div style="padding: 15px; background: var(--bg-hover); border-radius: var(--radius-sm); border-left: 4px solid var(--primary); margin: 5px 0;">`;
         
+        logsHtml += `<p>發現異常請先停止使用，記下發生時間與現象，聯絡${escapeHtml(instData.Manager_ID ? this.getMemberName(instData.Manager_ID) : '管理員')}，由管理員登錄維修。</p>`;
         if (logs.length === 0) {
             logsHtml += `<div style="color: var(--text-muted); font-size: 0.9rem;"><i class="ph ph-info"></i> 此儀器目前無任何維修紀錄。</div>`;
         } else {
@@ -193,7 +196,7 @@ export const instrumentsModule = {
                 const dateFormatted = log.Date_Reported ? log.Date_Reported.split('T')[0].split(' ')[0] : '-';
 
                 // ★ 修改行資料：讓整行可點擊，加入 mobile-truncate 與 hide-mobile
-                logsHtml += `<tr style="cursor: pointer;" onclick="app.openLogModal('${log.Log_ID}', true)" title="點擊檢視詳細紀錄">
+                logsHtml += `<tr style="cursor: pointer;" data-log="${escapeHtml(log.Log_ID)}" onclick="app.openLogModal(this.dataset.log, true)" title="點擊檢視詳細紀錄">
                     <td style="padding: 8px; border-bottom: 1px solid var(--border-color);">${dateFormatted}</td>
                     <td style="padding: 8px; border-bottom: 1px solid var(--border-color);">
                         <div class="mobile-truncate" style="max-width: 150px;">${escapeHtml(log.Problem_Desc)}</div>

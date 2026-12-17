@@ -1,6 +1,6 @@
 // A retained Google binding is identity evidence to review, never authorization.
 export function approvalState(member, request) {
-    if (!member) return { blocked: true, label: '查無成員，請先建立成員資料' };
+    if (!member) return { blocked: true, label: '查無成員，請核對學號或名冊' };
     if (member.Google_UID && member.Google_UID !== request._id) {
         return { blocked: true, label: '綁定其他 Google 帳號，請先解除原綁定' };
     }

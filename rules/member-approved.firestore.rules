@@ -166,7 +166,7 @@ service cloud.firestore {
       let data = request.resource.data;
       return data.keys().hasOnly(['student_id', 'email', 'display_name', 'requested_at'])
         && data.keys().hasAll(['student_id', 'email', 'display_name', 'requested_at'])
-        && validId(data.student_id)
+        && data.student_id is string && data.student_id.matches('^[a-z][0-9]{2}[a-z0-9]{6}$')
         && data.email == request.auth.token.email
         && data.display_name is string && data.display_name.size() <= 120
         && data.display_name == request.auth.token.get('name', '')
@@ -187,9 +187,11 @@ service cloud.firestore {
         && data.get('Location', '') is string && data.get('Location', '').size() <= 100
         && data.get('Personal_Remark', '') is string && data.get('Personal_Remark', '').size() <= 500
         && (!changed.hasAny(['Status', 'Checked_By', 'Checked_By_Student_ID'])
-          || (data.Status == 'Checked' && data.Checked_By == request.auth.uid
+          || (resource.data.Status == 'Pending' && data.Status == 'Checked' && data.Checked_By == request.auth.uid
             && data.Checked_By_Student_ID == access().student_id)
-          || (data.Status == 'Pending' && data.Checked_By == null && data.Checked_By_Student_ID == null));
+          || (resource.data.Status == 'Checked' && resource.data.Checked_By == request.auth.uid
+            && resource.data.get('Checked_By_Student_ID', access().student_id) == access().student_id
+            && data.Status == 'Pending' && data.Checked_By == null && data.Checked_By_Student_ID == null));
     }
 
     function validWeek(week) {
@@ -278,7 +280,8 @@ service cloud.firestore {
           || get(/databases/$(database)/documents/duty_rotation/current).data.week == resource.data.week_start)
         && resource.data.status == 'pending' && resource.data.submitted == false
         && (changed.hasOnly(['cleaning', 'supplies', 'note', 'updated_at'])
-          || (changed.hasOnly(['note', 'status', 'submitted', 'submitted_at', 'updated_at', 'submitted_by'])
+          || (changed.hasOnly(['cleaning', 'note', 'status', 'submitted', 'submitted_at', 'updated_at', 'submitted_by'])
+            && data.cleaning.diff(resource.data.cleaning).affectedKeys().hasOnly(['supply_check'])
             && data.status == 'submitted' && data.submitted == true
             && data.get('submitted_by', access().student_id) == access().student_id)
           || (changed.hasOnly(['status', 'carried_over_to', 'updated_at'])
@@ -319,6 +322,7 @@ service cloud.firestore {
       let after = getAfter(/databases/$(database)/documents/duty_records/$(d.week)).data;
       return after.diff(before).affectedKeys().hasOnly(['assigned_to', 'assignment_source',
           'substitute_from', 'assist_request', 'assignment_revision', 'assist_event'])
+        && (before.get('assignment_source','') != 'substitute' || before.assigned_to == before.scheduled_to || d.to_student == before.scheduled_to)
         && after.assigned_to == d.to_student && after.assignment_source == 'substitute'
         && after.substitute_from == d.from_student && after.assist_request == null && after.assist_event == id
         && after.assignment_revision == before.get('assignment_revision', 0) + 1;
@@ -374,6 +378,7 @@ service cloud.firestore {
         && d.from_name == get(/databases/$(database)/documents/member_directory/$(d.from_student)).data.Name_Ch
         && d.to_name == get(/databases/$(database)/documents/member_directory/$(d.to_student)).data.Name_Ch
         && r.status == 'pending' && r.submitted == false && r.assigned_to == d.from_student
+        && (r.get('assignment_source','') != 'substitute' || r.assigned_to == r.scheduled_to || d.to_student == r.scheduled_to)
         && d.revision == r.get('assignment_revision', 0) && canReplaceInvite(r)
         && next.diff(r).affectedKeys().hasOnly(['assist_request']) && next.assist_request == id;
     }
@@ -449,6 +454,10 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create, update: if verifiedGoogleAccount() && uid == request.auth.uid
         && !exists(/databases/$(database)/documents/member_access/$(uid)) && validJoinRequest();
+      allow update: if isAdmin() && !('return_reason' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['return_reason'])
+        && request.resource.data.return_reason is string
+        && request.resource.data.return_reason.size() > 0 && request.resource.data.return_reason.size() <= 160;
       allow delete: if isAdmin() || (verifiedGoogleAccount() && uid == request.auth.uid);
     }
 

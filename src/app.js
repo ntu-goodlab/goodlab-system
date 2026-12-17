@@ -157,8 +157,8 @@ const app = {
             <p>可依產編、名稱或儀器編號搜尋，點產編查看財產資料。</p>
             <ul><li>綠點代表使用中，紅點代表停用。</li><li>發現設備異常時請直接通知 Admin。</li><li>維修紀錄與問題回報目前由 Admin 維護。</li></ul>`,
         'members': `
-            <p>查看實驗室成員的姓名、學號、身分與聯絡資訊。</p>
-            <ul><li>可用姓名或學號搜尋。</li><li>成員資料有誤時，請聯絡 Admin 修改。</li></ul>`
+            <p>在「成員名冊」搜尋姓名或學號，切到「歷屆成員」可依學位篩選、按年份排序。</p>
+            <ul><li>在「歷屆論文」搜尋作者或題名，選擇學位與學年度，點題名開啟書目。</li><li>名冊或論文有誤時，請聯絡管理員。</li></ul>`
     },
 
     // --- 工具函式（混入到 app 上，讓各模組可以透過 this. 呼叫）---
@@ -314,7 +314,7 @@ const app = {
             duty_directory: { collectionName: 'member_directory', dataKey: 'duty_people', withId: false, onData: () => this.renderDutyAssistance?.() },
             duty_events: { dataKey: 'duty_events', withId: true, onData: () => { this.renderDutyAssistance?.(); this.renderDutyHistory(); } },
             instruments: { dataKey: 'instruments', withId: false, onData: () => { this.renderInstruments(); this.renderInventory(); this.renderOverview(); } },
-            logs: { dataKey: 'logs', withId: false, onData: () => { this.renderLogs(); this.renderOverview(); } },
+            logs: { dataKey: 'logs', withId: false, onData: () => { this.renderLogs(); this.renderInstruments(); this.renderOverview(); } },
             inventory: { dataKey: 'inventory', withId: false, onData: () => { this.renderInventory(); this.renderInstruments(); this.renderOverview(); } },
             duty_records: { dataKey: 'duty_records', withId: true, onData: () => { this.renderDuty(); this.renderDutyHistory(); this.renderOverview(); } },
             accounting: { dataKey: 'accounting', withId: false, onData: () => { this.renderAccounting(); this.calcDashboard(); this.renderOverview(); } },

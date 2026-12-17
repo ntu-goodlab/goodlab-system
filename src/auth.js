@@ -322,8 +322,8 @@ export const authModule = {
 
         const loginGuide = `<section class="help-current-page">
             <h4>第一次登入與帳號綁定</h4>
-            <ol><li>點右上角「Google 登入」。</li><li>選擇自己要用來登入 GOODLAB 的 Google 帳號。</li><li>若帳號尚未開通，請將學號及目前登入的 Google 信箱提供給管理員核對。</li></ol>
-            <p>Google 登入信箱與學校通知信箱是兩筆不同資料。目前暫停以學號自行綁定；既有已綁定帳號仍可正常登入。</p>
+            <ol><li>點「Google 登入」，選擇自己要使用的 Google 帳號。</li><li>尚未開通時，確認畫面上的信箱，填入學號並按「送出申請」。</li><li>若學號有誤，請更正後按「更新申請」。管理員向你核對學號與 Google 帳號後才能開通。</li></ol>
+            <p>Google 登入信箱與學校通知信箱是兩筆不同資料。</p>
         </section>`;
         const commonQuestions = `<section class="help-section">
             <h4>常見問題</h4>

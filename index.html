@@ -542,6 +542,9 @@
                     <div class="form-group"><label for="Log_Location_Filter">區域篩選</label><select id="Log_Location_Filter" onchange="app.filterLogInstruments()"></select></div>
                     <div class="form-group"><label for="Log_Instrument_ID">故障儀器</label><select id="Log_Instrument_ID"></select></div>
                 </div>
+                <div class="form-group"><label for="Log_Use_State">維修期間能否使用儀器？</label>
+                    <select id="Log_Use_State"><option value="unknown">待確認，使用前先詢問負責人</option><option value="available">可使用</option><option value="limited">限制使用</option><option value="stopped">暫停使用</option></select>
+                    <small>結案後解除本案限制，其他未結案的限制仍然有效。</small></div>
                 <div class="form-group"><label for="Problem_Desc">問題描述</label><textarea id="Problem_Desc" rows="3" maxlength="2000"></textarea></div>
                 <div class="form-group log-priority">
                     <input type="hidden" id="Urgency">

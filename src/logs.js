@@ -3,6 +3,7 @@
  * Phase 4：從 script.js 抽出維修紀錄 (logs) 相關邏輯。
  * 所有方法透過 mixin 混入 app 物件，因此使用 this. 存取共享狀態。
  */
+import { useLabels, equipmentState } from './equipment-state.js';
 import { db, doc, runTransaction } from './firebase.js';
 import { LOCATIONS_WITH_OTHER } from './constants.js';
 import { UI } from '../shared.js';
@@ -204,6 +205,13 @@ export const logsModule = {
             this.filterLogInstruments('', '');
         }
 
+        const use = document.getElementById('Log_Use_State');
+        use.value = data?.Use_State || 'unknown';
+        const selector = document.getElementById('Log_Instrument_ID');
+        selector.onchange = () => {
+            use.closest('.form-group').hidden = !this.data.instruments.some(i => i.Instrument_ID === selector.value);
+        };
+        selector.onchange();
         this.originalUrgency = Number(data?.Urgency) || 3;
         this.setUrgency(this.originalUrgency);
         const resolved = document.getElementById('Date_Resolved');
@@ -237,10 +245,20 @@ export const logsModule = {
             ['回報日期', record.Date_Reported || '未填寫'],
             ['問題描述', record.Problem_Desc || '未填寫'],
             ['處理方式', record.Solution || '尚未填寫處理方式'],
-            ['負責人', this.getMemberName(record.Owner_ID || record.Reporter_ID || record.Reporter) || '未指定'],
+            ...(instrument ? [
+                ['設備負責人', instrument.Manager_ID ? this.getMemberName(instrument.Manager_ID) : '請聯絡管理員'],
+                ['本案使用限制', record.Status === 'Closed' ? '已解除' : useLabels[record.Use_State] || '待確認'],
+                ['目前設備狀態', equipmentState(instrument, this.data.logs, this.realtimeLoadState.logs === 'loaded')]
+            ] : []),
+            ['回報人', this.getMemberName(record.Owner_ID || record.Reporter_ID || record.Reporter) || '未指定'],
             ['結案日期', record.Date_Resolved || (record.Status === 'Closed' ? '未填日期' : '尚未結案')]
         ];
-        modal.innerHTML = `<div class="modal-content record-details-dialog"><div class="modal-header"><h3>維修紀錄</h3><button type="button" class="close" aria-label="關閉維修紀錄" onclick="app.closeModal('log-details-modal')">&times;</button></div><div class="modal-body"><p class="form-help">紀錄由管理員維護；如有補充資訊，請聯絡設備負責人。</p><dl class="record-details">${rows.map(([label, value]) => `<div><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}</dl></div><div class="modal-footer"><button type="button" class="btn btn-secondary" onclick="app.closeModal('log-details-modal')">關閉</button></div></div>`;
+        modal.innerHTML = `<div class="modal-content record-details-dialog"><div class="modal-header"><h3>維修紀錄</h3><button type="button" class="close" aria-label="關閉維修紀錄" onclick="app.closeModal('log-details-modal')">&times;</button></div><div class="modal-body"><p class="form-help">發現異常請先停止使用，將問題描述及發生時間傳給設備負責人或管理員，由管理員登錄。</p><dl class="record-details">${rows.map(([label, value]) => `<div><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}</dl></div><div class="modal-footer"><button type="button" class="btn btn-secondary" onclick="app.closeModal('log-details-modal')">關閉</button><button type="button" class="btn btn-primary" data-copy-report>複製故障描述</button></div></div>`;
+        modal.querySelector('[data-copy-report]').onclick = async () => {
+            const message = [instrument?.Name || record.Instrument_ID, record.Problem_Desc, record.Date_Reported].filter(Boolean).join(' · ');
+            try { await navigator.clipboard.writeText(message); this.showNotification('已複製，請補充發生時間後傳給負責人。','success'); }
+            catch { prompt('請手動複製故障描述', message); }
+        };
         document.body.appendChild(modal);
     },
 
@@ -257,6 +275,7 @@ export const logsModule = {
             loc,
             targetInstId || ''
         );
+        document.getElementById('Log_Instrument_ID').onchange?.();
     },
 
     toggleResolutionDate() {
@@ -309,6 +328,7 @@ export const logsModule = {
         if (original?.Status === 'Open' && original.Date_Resolved && payload.Date_Resolved &&
             !confirm('這筆待處理紀錄原本已有結案日期。確定依日期結案？')) return;
         if (original?.Status === 'Closed' && payload.Status === 'Open' && !confirm('要將這筆維修重新開案嗎？')) return;
+        if (!this.data.instruments.some(i => i.Instrument_ID === payload.Instrument_ID)) payload.Use_State = 'unknown';
         if (!payload.Instrument_ID) { alert("請選擇儀器"); return; }
         payload.Problem_Desc = String(payload.Problem_Desc || '').trim();
         payload.Solution = String(payload.Solution || '').trim();
@@ -319,6 +339,9 @@ export const logsModule = {
         payload.Updated_At = new Date().toISOString();
         if (!original) payload.Created_At = payload.Updated_At;
 
+        if (payload.Status === 'Closed' && original?.Status !== 'Closed' &&
+            [payload.Use_State,original?.Use_State].some(s => ['limited','stopped'].includes(s)) &&
+            !confirm('已確認本案的使用限制可以解除？其他未結案限制仍會保留。')) return;
         const btn = document.getElementById('btn-save-l');
         btn.innerText = "儲存中...";
         btn.disabled = true;
@@ -327,7 +350,7 @@ export const logsModule = {
             await runTransaction(db, async tx => {
                 const ref = doc(db, 'logs', payload.Log_ID);
                 const current = await tx.get(ref);
-                if (current.exists() !== Boolean(original) || (original && ['Updated_At','Status','Date_Resolved','Solution']
+                if (current.exists() !== Boolean(original) || (original && ['Updated_At','Status','Date_Resolved','Solution','Use_State','Instrument_ID']
                     .some(key => current.data()[key] !== original[key]))) throw Error('紀錄已變更，請重新開啟核對。');
                 tx.set(ref, payload, { merge: true });
             });

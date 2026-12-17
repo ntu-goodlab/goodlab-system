@@ -8,7 +8,7 @@
     "dev": "vite",
     "preview:fixtures": "vite --config scripts/preview.config.mjs",
     "preview:approved": "vite --config scripts/preview-approved.config.mjs",
-    "build": "vite build",
+    "build": "vite build && node scripts/student-demo.mjs --site",
     "test": "node --test tests/*.test.mjs",
     "test:rules": "node scripts/test-rules.mjs",
     "test:rules:approved": "node scripts/test-rules.mjs --approved",
@@ -31,6 +31,7 @@
   "homepage": "https://ntu-goodlab.github.io/goodlab-system/",
   "devDependencies": {
     "@firebase/rules-unit-testing": "^5.0.2",
+    "@phosphor-icons/web": "2.1.1",
     "firebase-tools": "^15.29.0",
     "vite": "^8.0.16"
   },
