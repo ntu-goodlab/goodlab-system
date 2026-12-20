@@ -82,6 +82,9 @@ export const approvedAuthModule = {
             : this.currentMember ? `${this.currentMember.Name_Ch} · ${this.currentRole === 'Admin' ? '管理員' : '成員'}`
             : `${this.currentUser.email || 'Google 帳號'} · ${state.status === 'error' ? '無法確認授權' : '尚未開通'}`;
         this.updateSidebarUI();
+        if (document.getElementById('page-servers')?.classList.contains('active') && this.currentMember) {
+            this.switchTab('servers', true);
+        }
         this.renderAccessRequests();
         const modal = document.getElementById('bind-modal');
         modal?.classList.toggle('hidden', !loggedIn || Boolean(this.currentMember) || state.status === 'checking');
@@ -179,15 +182,16 @@ export const approvedAuthModule = {
             badge.textContent = count > 99 ? '99+' : String(count);
             badge.setAttribute('aria-label', `${count} 筆待核准申請`); entry.append(badge);
         }
+        if (this.activePage !== 'overview') { notice?.remove(); return; }
         if (!notice) {
             notice = document.createElement('section'); notice.id = 'access-request-notice';
             notice.className = 'access-request-notice';
-            notice.setAttribute('aria-label', '帳號開通待辦');
-            notice.innerHTML = '<i class="ph ph-user-plus" aria-hidden="true"></i><div><strong role="status"></strong><p>請核對新同學的學號與 Google 帳號，完成開通。</p></div><button type="button" class="btn btn-primary">查看申請</button>';
+            notice.setAttribute('aria-label', '網站會員審核');
+            notice.innerHTML = '<i class="ph ph-user-plus" aria-hidden="true"></i><div><strong role="status"></strong><p>請核對新同學的學號與 Google 帳號，完成開通。</p></div><button type="button" class="btn btn-primary">審核網站會員</button>';
             notice.querySelector('button').addEventListener('click', () => this.openAccessRequests());
             document.querySelector('.page-container')?.prepend(notice);
         }
-        const title = `${count} 筆帳號開通申請待核准`;
+        const title = `${count} 筆網站會員申請待核准`;
         if (notice.querySelector('strong').textContent !== title) notice.querySelector('strong').textContent = title;
     },
     renderAccessRequests() {
@@ -201,10 +205,9 @@ export const approvedAuthModule = {
             document.getElementById('page-members')?.prepend(panel);
         }
         const requests = (this.data.access_requests || []).filter(r => !r.return_reason);
-        panel.classList.toggle('access-requests-pending', requests.length > 0);
-        panel.innerHTML = '<h3>帳號開通申請</h3><p>先向本人核對學號與 Google 帳號。首次開通為一般成員；管理權限請另行設定。</p>';
-        if (requests.length) panel.querySelector('h3').textContent = `帳號開通申請（${requests.length} 筆待核准）`;
-        if (!requests.length) { const p = document.createElement('p'); p.textContent = '目前沒有待核准的申請。'; panel.append(p); }
+        if (!requests.length) { panel.remove(); return; }
+        panel.classList.add('access-requests-pending');
+        panel.innerHTML = '<h3>網站會員申請（'+requests.length+' 筆待核准）</h3><p>核對學號和 Google 帳號後，僅開通網站會員。Windows 帳號請到「伺服器」審核。</p>';
         for (const request of requests) {
             const member = this.data.members.find(m => m.Student_ID === request.student_id);
             const row = document.createElement('div'); row.className = 'access-request-row';
@@ -217,12 +220,12 @@ export const approvedAuthModule = {
             button.addEventListener('click', async () => {
                 document.getElementById('approve-access-modal')?.remove();
                 const modal = document.createElement('div'); modal.id = 'approve-access-modal'; modal.className = 'modal';
-                modal.innerHTML = `<div class="modal-content"><div class="modal-header"><h3>確認開通 Google 帳號</h3></div>
+                modal.innerHTML = `<div class="modal-content"><div class="modal-header"><h3>確認開通網站會員</h3></div>
                     <div class="modal-body"><p>請確認已向本人核對以下資料：</p><p><strong>${escapeHtml(member.Name_Ch)}</strong>（${escapeHtml(request.student_id)}）</p>
                     <p>${escapeHtml(request.email)}</p><p>本次會開通一般成員權限。</p>
                     ${state.reactivate ? '<p>此成員目前為已離校。恢復後會改為在學／在職，清空目前離校日期並保留原日期於歷史。</p><label><input type="checkbox" data-reactivate>我已確認要恢復這位成員的在學／在職狀態與使用權限</label>' : ''}
                     <p class="form-error" role="alert"></p></div>
-                    <div class="modal-footer"><button class="btn btn-secondary" type="button" data-cancel>取消</button><button class="btn btn-primary" type="button" data-approve>已核對，開通帳號</button></div></div>`;
+                    <div class="modal-footer"><button class="btn btn-secondary" type="button" data-cancel>取消</button><button class="btn btn-primary" type="button" data-approve>已核對，開通網站會員</button></div></div>`;
                 modal.querySelector('[data-cancel]').addEventListener('click', () => modal.remove());
                 if (state.reactivate) {
                     modal.querySelector('[data-approve]').disabled = true;

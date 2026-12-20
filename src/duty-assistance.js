@@ -31,7 +31,9 @@ export const dutyAssistanceModule = {
                 if (this._assistScope !== scope) return;
                 if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
                 this._assistRows[key] = snapshot.docs.map(d => ({ ...d.data(), _id: d.id }));
-                this._assistLoaded.add(key); this._assistErrors.delete(key); this.renderDutyAssistance();
+                this._assistLoaded.add(key); this._assistErrors.delete(key);
+                this.syncRealtimeListeners(state.role);
+                this.renderDutyAssistance();
             }, error => {
                 if (this._assistScope !== scope) return;
                 this._assistRows[key] = []; this._assistErrors.add(key); this.renderDutyAssistance();

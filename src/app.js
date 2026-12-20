@@ -26,6 +26,9 @@ import { approvedDutyModule } from './approved-duty.js';
 import { dutyAssistanceModule } from './duty-assistance.js';
 import { routineModule } from './routine.js';
 import { employmentModule } from './employment.js';
+import { readPlan, logScope, keepUntil } from './read-plan.js';
+import { mountServers } from './servers.js';
+
 import { dashboardModule } from './dashboard.js';
 
 // === 主 App 物件 ===
@@ -53,6 +56,9 @@ const app = {
     membersLoaded: false,
     realtimeUnsubscribers: new Map(),
     realtimeTokens: new Map(),
+    deferredStops: new Map(),
+    weekDetails: new Set(),
+    activePage: 'welcome',
     realtimeLoadState: {},
     realtimeProfile: 'Anonymous',
     modalReturnFocus: new Map(),
@@ -66,6 +72,7 @@ const app = {
 
     // --- 頁面說明文案 ---
     helpDocs: {
+        servers: '<p>在 177 檢視申請。請用已登記的管理員瀏覽器，核對姓名、學號及帳號後核准建帳。重設密碼要勾選兩項確認。既有帳號保留原設定，管理員看不到成員密碼。</p>',
         'members': `
             <h3 style="color: var(--primary); border-bottom: 2px solid var(--border-color); padding-bottom: 8px; margin-bottom: 12px;">實驗室成員與權限控制</h3>
             <p style="margin-bottom: 10px;">本模組負責管理實驗室成員資料、帳號綁定與系統操作權限。</p>
@@ -140,6 +147,7 @@ const app = {
 
     // 一般成員看到的是任務導向說明，避免把 Admin 操作細節混在一起。
     userHelpDocs: {
+        servers: '<p>在 177 選「申請帳號」，核准前可撤回。開通後以原 Google 帳號重新驗證即可查看密碼，同一分頁最多保留一小時。已有 Windows 帳號請照常登入。</p>',
         'logs': `<p>可搜尋並查看故障描述、處理方式與結案狀態。紀錄由管理員新增與修改；如有補充，請聯絡設備負責人。</p>`,
         'overview': `
             <p>這裡集中顯示本週值日、公告、Meeting、近期行事與實驗室狀況。</p>
@@ -216,10 +224,10 @@ const app = {
     getAllowedTabs: function() {
         if (!this.currentUser) return ['welcome'];
         if (this.currentRole === 'Admin') {
-            return ['overview', 'logs', 'routine', 'duty', 'duty-history', 'inventory', 'accounting', 'members', 'employment', 'instruments'];
+            return ['overview', ...(approvedAccessEnabled ? ['servers'] : []), 'logs', 'routine', 'duty', 'duty-history', 'inventory', 'accounting', 'members', 'employment', 'instruments'];
         }
         if (this.currentRole === 'User') {
-            return ['overview', 'logs', 'duty', 'duty-history', 'inventory', 'members', 'instruments'];
+            return ['overview', ...(approvedAccessEnabled ? ['servers'] : []), 'logs', 'duty', 'duty-history', 'inventory', 'members', 'instruments'];
         }
         return ['welcome'];
     },
@@ -227,6 +235,16 @@ const app = {
     switchTab: function(tabId, fromRoute = false) {
         if (!this.getAllowedTabs().includes(tabId)) return;
         if (!this.guardEmploymentNavigation(tabId, fromRoute)) return;
+        const previousPage = this.activePage;
+        const previouslyMounted = previousPage === tabId && this.stopServers && this.serverIdentity === this._approvedState;
+        if (previouslyMounted) return;
+        this.stopServers?.();
+        this.stopServers = null;
+        this.serverIdentity = this._approvedState;
+        this.activePage = tabId;
+        if (tabId !== 'members') this.migrationOpen = false;
+        if (tabId !== 'overview') this.weekDetails.clear();
+        if (this.approvedAccessEnabled) this.syncRealtimeListeners(this.currentRole);
 
         document.querySelectorAll('.page-section').forEach(s => s.classList.remove('active'));
         const targetPage = document.getElementById('page-' + tabId);
@@ -260,6 +278,7 @@ const app = {
         const titleMap = {
             'welcome': '歡迎',
             'overview': '實驗室總覽',
+            'servers': '伺服器',
             'members': '實驗室成員',
             'instruments': '儀器與產編',
             'logs': '維修紀錄',
@@ -275,7 +294,16 @@ const app = {
 
         // 切頁時觸發對應渲染
         const renderMap = {
-            'overview': () => this.renderOverview(),
+            'overview': () => {
+                this.renderOverview();
+                if (approvedAccessEnabled) this.stopServers = mountServers(document.getElementById('server-overview'), this._approvedState, host => {
+                    const url = new URL(location.href);
+                    url.searchParams.set('host', host);
+                    history.replaceState(history.state, '', url);
+                    this.switchTab('servers');
+                });
+            },
+            'servers': () => { this.stopServers = mountServers(targetPage, this._approvedState); },
             'inventory': () => this.renderInventory(),
             'instruments': () => this.renderInstruments(),
             'logs': () => this.renderLogs(),
@@ -287,6 +315,7 @@ const app = {
             'employment': () => this.renderEmployment({ preserveDrafts: true })
         };
         if (renderMap[tabId]) renderMap[tabId]();
+        if (this.approvedAccessEnabled) this.renderAccessRequestNotice();
 
         if (!fromRoute && window.location.hash !== `#/${tabId}`) {
             history.pushState({ tabId }, '', `#/${tabId}`);
@@ -305,16 +334,36 @@ const app = {
 
     // --- Firebase 即時連線 ---
     getRealtimeConfig: function() {
+        const refreshNames = () => {
+            this.renderDuty();
+            this.renderOverview();
+            // A route's data may arrive before its member directory.
+            switch(this.activePage) {
+                case 'duty-history': this.renderDutyHistory(); break;
+                case 'inventory': this.renderInventory(); break;
+                case 'instruments': this.renderInstruments(); break;
+                case 'accounting': this.renderAccounting(); break;
+                case 'employment': this.renderEmployment({preserveDrafts:true}); break;
+                case 'logs': this.renderLogs(); break;
+            }
+        };
         return {
-            members: { dataKey: 'members', withId: false, onData: () => { this.membersLoaded = true; this.renderMembers(); this.checkUserRole(); } },
-            member_directory: { dataKey: 'members', withId: false, onData: () => { this.membersLoaded = true; this.renderMembers(); this.renderDuty(); this.renderOverview(); } },
+            members: { dataKey: 'members', withId: false, onData: () => {
+                this.membersLoaded = this.realtimeLoadState.members === 'loaded';
+                this.renderMembers();
+                if (!this.approvedAccessEnabled) this.checkUserRole();
+                else refreshNames();
+            } },
+            inventory_status: { dataKey: 'inventoryStatus', single: true,
+                source: () => doc(db, 'inventory', '_SETTINGS_'), onData: () => this.renderOverview() },
+            member_directory: { dataKey: 'members', withId: false, onData: () => { this.membersLoaded = this.realtimeLoadState.member_directory === 'loaded'; this.renderMembers(); refreshNames(); } },
             access_requests: { dataKey: 'access_requests', withId: true, onData: () => this.renderAccessRequests?.() },
             duty_assignments: { dataKey: 'duty_assignments', withId: true, onData: () => { this.renderDuty(); this.renderOverview(); } },
             duty_rotation: { dataKey: 'duty_rotation', withId: true, onData: () => { this.renderDuty(); this.renderOverview(); } },
             duty_directory: { collectionName: 'member_directory', dataKey: 'duty_people', withId: false, onData: () => this.renderDutyAssistance?.() },
             duty_events: { dataKey: 'duty_events', withId: true, onData: () => { this.renderDutyAssistance?.(); this.renderDutyHistory(); } },
-            instruments: { dataKey: 'instruments', withId: false, onData: () => { this.renderInstruments(); this.renderInventory(); this.renderOverview(); } },
-            logs: { dataKey: 'logs', withId: false, onData: () => { this.renderLogs(); this.renderInstruments(); this.renderOverview(); } },
+            instruments: { dataKey: 'instruments', withId: false, onData: () => { this.renderInstruments(); this.renderInventory(); this.renderOverview(); if(this.activePage==='logs') this.renderLogs(); } },
+            logs: { dataKey: 'logs', withId: false, onData: () => { this.renderLogs(); if (this.activePage === 'instruments') this.renderInstruments(); this.renderOverview(); } },
             inventory: { dataKey: 'inventory', withId: false, onData: () => { this.renderInventory(); this.renderInstruments(); this.renderOverview(); } },
             duty_records: { dataKey: 'duty_records', withId: true, onData: () => { this.renderDuty(); this.renderDutyHistory(); this.renderOverview(); } },
             accounting: { dataKey: 'accounting', withId: false, onData: () => { this.renderAccounting(); this.calcDashboard(); this.renderOverview(); } },
@@ -342,26 +391,39 @@ const app = {
             User: ['members', 'instruments', 'logs', 'inventory', 'duty_records', 'public_routines', 'public_bulletins'],
             Admin: ['members', 'instruments', 'logs', 'inventory', 'duty_records', 'accounting', 'routines', 'bulletins', 'projects', 'employments']
         };
-        if (this.approvedAccessEnabled) {
-            allowedByProfile.Guest = [];
-            allowedByProfile.User = ['member_directory', 'instruments', 'logs', 'inventory', 'duty_records', 'duty_assignments', 'public_routines', 'public_bulletins'];
-            allowedByProfile.User.push('duty_rotation');
-            allowedByProfile.Admin.push('access_requests', 'duty_assignments', 'duty_directory', 'duty_events', 'duty_rotation');
-        }
-        const allowed = new Set(allowedByProfile[profile] || []);
+        const changed = this.realtimeProfile !== profile;
+        if (changed) { this.weekDetails.clear(); this.migrationOpen = false; }
+        const allowed = this.approvedAccessEnabled
+            ? readPlan(profile, this.activePage, {week: this.weekDetails, migration: this.migrationOpen,
+                invited: this.assistanceRows().some(r=>r.status==='pending' && r.to_student===this.currentMember?.Student_ID && r.week===this._getDutyWeekId())})
+            : new Set(allowedByProfile[profile] || []);
         const config = this.getRealtimeConfig();
+        const scope = this.approvedAccessEnabled ? logScope(this.activePage,this.logFilterStatus) : 'All';
+        if (scope !== 'All') config.logs.source = () => query(collection(db,'logs'),where('Status','==',scope));
+        const now = Date.now();
+        clearTimeout(this.releaseTimer);
 
         for (const [name, unsubscribe] of this.realtimeUnsubscribers.entries()) {
-            if (!allowed.has(name)) {
+            const retarget = name === 'logs' && allowed.has(name) && scope !== this.activeLogScope;
+            if (!allowed.has(name) || retarget) {
+                const deadline = keepUntil(name, changed || retarget || !this.approvedAccessEnabled, now, this.deferredStops.get(name));
+                if (deadline > now) { this.deferredStops.set(name,deadline); continue; }
+                this.deferredStops.delete(name);
                 unsubscribe();
                 this.realtimeUnsubscribers.delete(name);
                 this.realtimeTokens?.delete(name);
                 delete this.realtimeLoadState[name];
                 this.data[config[name].dataKey] = [];
-            }
+                if (config[name].dataKey === 'members') this.membersLoaded = false;
+            } else this.deferredStops.delete(name);
         }
+        if (this.deferredStops.size) this.releaseTimer = setTimeout(
+            () => this.syncRealtimeListeners(this.realtimeProfile),
+            Math.max(1,Math.min(...this.deferredStops.values()) - now)
+        );
 
         allowed.forEach(name => {
+            if (name === 'logs') this.activeLogScope = scope;
             if (this.realtimeUnsubscribers.has(name)) return;
             const item = config[name];
             const token = Symbol(name);
@@ -372,7 +434,7 @@ const app = {
             const unsubscribe = onSnapshot(source, snapshot => {
                 if (this.realtimeTokens.get(name) !== token) return;
                 this.realtimeLoadState[name] = 'loaded';
-                this.data[item.dataKey] = snapshot.docs.map(document => item.withId ? ({ _id: document.id, ...document.data() }) : document.data());
+                this.data[item.dataKey] = item.single ? (snapshot.exists() ? [snapshot.data()] : []) : snapshot.docs.map(document => item.withId ? ({ _id: document.id, ...document.data() }) : document.data());
                 item.onData();
                 if (['members', 'member_directory'].includes(name)) this.syncAutomaticDuty?.();
                 if (name === 'members' && this.approvedAccessEnabled) this.renderAccessRequests();
@@ -404,6 +466,7 @@ const app = {
         });
 
         this.realtimeProfile = profile;
+        if (this.activePage==='overview' && this.currentMember) this.renderOverview();
         this.renderDataHealth();
     },
 
@@ -417,7 +480,7 @@ const app = {
             document.querySelector('.page-container')?.prepend(region);
         }
         region.replaceChildren();
-        const labels = { members: '成員', inventory: '財產', duty_records: '值日', accounting: '帳務',
+        const labels = { inventory_status: '盤點狀態', member_directory: '成員', members: '成員', inventory: '財產', duty_records: '值日', accounting: '帳務',
             instruments: '儀器', logs: '維修', routines: '行事', public_routines: '行事',
             bulletins: '公告', public_bulletins: '公告', projects: '計畫', employments: '聘僱' };
         for (const [name, state] of Object.entries(this.realtimeLoadState)) {
@@ -430,6 +493,9 @@ const app = {
             retry.addEventListener('click', () => {
                 this.realtimeUnsubscribers.get(name)?.();
                 this.realtimeUnsubscribers.delete(name);
+                this.realtimeTokens?.delete(name);
+                this.deferredStops.delete(name);
+                delete this.realtimeLoadState[name];
                 this.syncRealtimeListeners(this.realtimeProfile);
             });
             row.append(message, retry); region.append(row);

@@ -114,7 +114,7 @@ export const instrumentsModule = {
                 { 
                     width: '80px', align: 'center', 
                     render: row => {
-                        const title = equipmentState(row, this.data.logs, this.realtimeLoadState.logs === 'loaded');
+                        const title = equipmentState(row, this.data.logs, this.realtimeLoadState.logs === 'loaded' && (!this.approvedAccessEnabled || this.activeLogScope === 'All'));
                         const color = ['正常運作','可使用（追蹤中）'].includes(title) ? 'var(--success)' : 'var(--danger)';
                         return `<span class="instrument-status" style="color:${color}"><i class="ph-fill ph-circle" aria-hidden="true"></i>${title}</span>`;
                     } 

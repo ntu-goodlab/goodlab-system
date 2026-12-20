@@ -121,7 +121,8 @@ export const dashboardModule = {
             detail: `已完成 ${dutyData.completedCount} / ${dutyData.totalCount} 項`,
             action: "app.switchTab('duty')", label: '繼續填寫', tone: 'warning'
         });
-        const settings = this.data.inventory.find(item => item.Property_ID === '_SETTINGS_');
+        const settings = this.approvedAccessEnabled ? this.data.inventoryStatus?.[0]
+            : this.data.inventory.find(item => item.Property_ID === '_SETTINGS_');
         const inventoryOpen = Boolean(settings?.IsOpen);
 
         if (inventoryOpen) {
@@ -131,10 +132,10 @@ export const dashboardModule = {
             tasks.push({
                 icon: 'ph-list-checks',
                 title: '財產盤點目前開放中',
-                detail: pendingCount ? `尚有 ${pendingCount} 筆未完成` : '目前項目皆已完成',
+                detail: this.approvedAccessEnabled && this.realtimeLoadState.inventory !== 'loaded' ? '前往盤點頁查看未完成項目' : pendingCount ? `尚有 ${pendingCount} 筆未完成` : '目前項目皆已完成',
                 action: "app.switchTab('inventory')",
                 label: '前往清點',
-                tone: pendingCount ? 'warning' : 'success'
+                tone: pendingCount || (this.approvedAccessEnabled && this.realtimeLoadState.inventory !== 'loaded') ? 'warning' : 'success'
             });
         }
 
@@ -296,7 +297,15 @@ export const dashboardModule = {
                 main: `完成 ${w.done.length} · 逾期 ${w.overdue.length}`, sub: `${w.reference} 起七天內 ${w.soon.length} 件`,
                 groups: { '期間完成': w.done.map(r => ({id:r._id, title:r.name, meta:day(r.last_done || r.completed_at)})), '逾期': w.overdue.map(task), '七天內到期': w.soon.map(task) } }
         };
-        for (const c of Object.values(cards)) {
+        for (const [key,c] of Object.entries(cards)) {
+            if (this.approvedAccessEnabled && ['accounting','logs'].includes(key) && !this.weekDetails.has(key)
+                && (c.sources.some(k=>this.realtimeLoadState[k] !== 'loaded') || (key==='logs' && this.activeLogScope!=='All'))) {
+                c.main = '查看統計';
+                c.sub = '點選載入本週與上週資料';
+                c.groups = {};
+                c.deferred = true;
+                continue;
+            }
             const states = c.sources.map(k => this.realtimeLoadState[k]);
             if (!states.every(s => s === 'loaded')) {
                 c.main = states.includes('error') ? '讀取失敗' : '載入中…';
@@ -321,6 +330,13 @@ export const dashboardModule = {
         if (this.currentRole !== 'Admin') return;
         const { cards, period } = this._weekCards();
         const c = cards[key];
+        if (c.deferred) {
+            this.weekDetails.add(key);
+            this.syncRealtimeListeners('Admin');
+            this.renderOverview();
+            return;
+        }
+        if (!c.sources.every(k => this.realtimeLoadState[k] === 'loaded')) return;
         const dialog = document.createElement('dialog');
         dialog.id = 'week-detail';
         dialog.setAttribute('aria-labelledby', 'week-heading');

@@ -1,0 +1,67 @@
+.multi-account{padding:18px 20px;color:var(--text,#122e49);container-type:inline-size}
+.multi-account>header,.ma-row,.ma-actions,.ma-confirm footer{display:flex;align-items:center;gap:10px}
+.multi-account>header{justify-content:space-between;padding-bottom:12px}
+.multi-account h3,.multi-account p{margin:0}
+.multi-account>header span,.ma-notice,.ma-row code{font-size:13px;color:#47627a}
+.multi-account>details{margin-top:14px;font-size:13px;color:#47627a}
+.multi-account>details summary{cursor:pointer}
+.multi-account>details code{display:block;padding:10px 0;user-select:all}
+.multi-account .ma-help{flex-basis:100%;font-size:13px;color:#975014}
+.multi-account .ma-notice:not(:empty){padding-block:6px}
+.ma-row{border-top:1px solid #dbe6ee;padding:14px 0;flex-wrap:wrap}
+.ma-row>div:first-child{display:grid;gap:4px;min-width:0;flex:1;overflow-wrap:anywhere}
+.ma-status{font-size:13px;color:#536478}
+.ma-status[data-phase="active"]{color:#00775c}
+.ma-status[data-phase="pending"]{color:#985500}
+.ma-status[data-phase="review"]{color:#b32e35}
+.ma-actions{flex-wrap:wrap;gap:8px}
+.ma-actions button{white-space:nowrap;min-height:38px}
+.ma-confirm{width:min(420px,92vw);border:0;border-radius:14px;padding:22px;color:#12304c}
+.ma-confirm::backdrop{background:#0b223a88}
+.ma-confirm label{padding:12px;display:flex;gap:10px;background:#eef5f9;border-radius:8px;margin:8px 0;cursor:pointer}
+.ma-confirm input{width:18px;accent-color:#006982}
+.ma-confirm p,.ma-confirm footer{margin-top:14px}
+.ma-confirm footer{justify-content:flex-end}
+.ma-confirm button:disabled{opacity:.45}
+@container (max-width:500px){.ma-actions{width:100%;justify-content:flex-end}.ma-row>div:first-child{min-width:50%}}
+
+.ma-personal,.ma-personal header,.ma-personal strong{display:flex;align-items:center}
+.ma-personal{gap:24px}
+.ma-personal header{gap:12px;flex:0 0 max(210px,26%)}
+.ma-personal header span:empty,.ma-personal .ma-notice:empty,.ma-personal .ma-actions:empty{display:none}
+.ma-personal header>i{display:grid;place-items:center;width:42px;height:42px;border-radius:12px;font-size:23px;color:#056781;background:#e7f5f8}
+.ma-personal>div{flex:1;min-width:0;border-inline-start:1px solid #dae4ee;padding-inline-start:24px}
+.ma-personal .ma-row{padding:0;border:0;gap:16px;flex-wrap:nowrap}
+.ma-personal strong{flex-wrap:wrap;gap:8px;font-size:16px}
+.ma-personal code{font:14px/1.5 ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums}
+.ma-personal .ma-status{font-weight:500;white-space:nowrap;font-size:12px}
+.ma-personal [data-phase=active]{background:#e5f7ef;border-radius:16px;padding:2px 8px}
+.ma-access{scroll-margin-block:96px;min-width:0;max-width:100%;display:grid;gap:6px}
+.ma-access .ma-actions{justify-content:flex-end}
+.ma-access .ma-notice{font-size:13px;line-height:1.5}
+.ma-access .ma-secret{display:grid;grid-template-columns:minmax(0,1fr) 42px 44px;align-items:center;gap:0;
+    width:min(480px,100%);justify-self:end;border:1px solid #c9d9e6;border-radius:10px;background:#f6f9fc;padding:2px;min-width:0}
+.ma-access:has(.ma-secret){width:min(480px,64%)}
+.ma-secret input{background:transparent;border:0;box-shadow:none;width:100%;min-width:0;padding:8px 10px;
+    font:15px/1.5 ui-monospace,Consolas,monospace;letter-spacing:normal;color:#142f47;direction:ltr}
+.ma-secret input::-ms-reveal{display:none}
+.ma-secret .ma-icon{display:grid;place-items:center;margin:0;padding:0;min-width:0;min-height:42px;
+    border:0;border-radius:8px;cursor:pointer;background:transparent;color:#395974;font-size:21px}
+.ma-secret .ma-icon:hover{color:#006880;background:#e1eff5}
+.ma-secret .ma-copy{background:#096b83;color:white}
+.ma-secret .ma-copy:hover{background:#07546a;color:white}
+.ma-secret .ma-copy:disabled{background:#00775c;color:white;opacity:1}
+.ma-secret .ma-icon:focus-visible,.ma-secret input:focus-visible{outline:2px solid #07819e;outline-offset:-2px}
+@container (max-width:900px){
+    .ma-personal{display:block}
+    .ma-personal header{margin-bottom:16px;gap:9px}
+    .ma-personal header>i{width:34px;height:34px;font-size:20px}
+    .ma-personal>div{border-inline-start:0;padding-inline-start:0}
+}
+@container (max-width:580px){
+    .ma-personal .ma-row{flex-wrap:wrap;gap:12px}
+    .ma-access:has(.ma-secret){width:100%}
+    .ma-access .ma-secret{width:100%}
+    .ma-secret input{font-size:16px}
+    .ma-access .ma-notice{font-size:12px}
+}

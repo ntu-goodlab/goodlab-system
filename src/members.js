@@ -327,6 +327,10 @@ export const membersModule = {
             return;
         }
 
+        if (this.approvedAccessEnabled && this.currentRole === 'Admin') {
+            this.migrationOpen = true;
+            this.syncRealtimeListeners('Admin');
+        }
         this._setMemberIdMigrationMode(true, false);
         document.getElementById('migration-old-id').value = oldId;
         document.getElementById('migration-new-id').value = '';

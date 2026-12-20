@@ -15,6 +15,7 @@ export const logsModule = {
     // === 篩選器設定 ===
     setLogFilter: function(status) {
         this.logFilterStatus = status;
+        if (this.approvedAccessEnabled && this.activePage === 'logs') this.syncRealtimeListeners(this.currentRole);
         this.updateFilterUI();
         this.renderLogs();
     },
@@ -50,6 +51,12 @@ export const logsModule = {
         // 維修紀錄僅提供管理員與已登入成員查看。
         if (!['Admin', 'User'].includes(this.currentRole)) {
             tbody.innerHTML = this.guestGuardHtml;
+            return;
+        }
+        if (this.realtimeLoadState?.logs === 'loading') {
+            tbody.innerHTML = '<tr><td colspan="10">正在載入維修紀錄…</td></tr>';
+            const count = document.getElementById('log-result-count');
+            if (count) count.textContent = '';
             return;
         }
         const searchEl = document.getElementById('search-log');
@@ -248,7 +255,7 @@ export const logsModule = {
             ...(instrument ? [
                 ['設備負責人', instrument.Manager_ID ? this.getMemberName(instrument.Manager_ID) : '請聯絡管理員'],
                 ['本案使用限制', record.Status === 'Closed' ? '已解除' : useLabels[record.Use_State] || '待確認'],
-                ['目前設備狀態', equipmentState(instrument, this.data.logs, this.realtimeLoadState.logs === 'loaded')]
+                ['目前設備狀態', equipmentState(instrument, this.data.logs, this.activeLogScope !== 'Closed' && this.realtimeLoadState.logs === 'loaded')]
             ] : []),
             ['回報人', this.getMemberName(record.Owner_ID || record.Reporter_ID || record.Reporter) || '未指定'],
             ['結案日期', record.Date_Resolved || (record.Status === 'Closed' ? '未填日期' : '尚未結案')]

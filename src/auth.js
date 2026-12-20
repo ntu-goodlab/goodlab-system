@@ -270,7 +270,7 @@ export const authModule = {
             element.style.display = this.currentRole === 'Admin' ? '' : 'none';
         });
 
-        const navIds = ['overview', 'logs', 'routine', 'duty', 'accounting', 'members', 'employment', 'instruments'];
+        const navIds = ['overview', 'logs', 'routine', 'duty', 'accounting', 'members', 'employment', 'instruments', 'servers'];
         const allowedIds = this.getAllowedTabs().filter(id => navIds.includes(id));
         const allowedSet = new Set(allowedIds);
 
@@ -332,7 +332,7 @@ export const authModule = {
 
         if (this.currentRole === 'User') {
             const pageContent = this.userHelpDocs?.[tabName] || '<p>本頁目前沒有額外操作說明。</p>';
-            const pageNames = { overview: '實驗室總覽', duty: '值日生工作', 'duty-history': '值日生執行紀錄', inventory: '年度盤點', instruments: '儀器與產編', members: '實驗室成員' };
+            const pageNames = { servers: '伺服器', overview: '實驗室總覽', duty: '值日生工作', 'duty-history': '值日生執行紀錄', inventory: '年度盤點', instruments: '儀器與產編', members: '實驗室成員' };
             if (title) title.textContent = 'GOODLAB 使用說明';
             body.innerHTML = `<section class="help-current-page"><span class="help-eyebrow">目前頁面</span><h4>${escapeHtml(pageNames[tabName] || 'GOODLAB')}</h4>${pageContent}</section>${commonQuestions}`;
         } else if (this.currentRole === 'Admin') {

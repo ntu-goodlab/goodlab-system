@@ -4,10 +4,15 @@ import { shiftDutyDateKey } from '../src/duty-history.js';
 import { DUTY_CLEANING_TASKS, DUTY_SUPPLY_ITEMS } from '../src/constants.js';
 import { dutyRotationRoster } from '../src/duty-rotation.js';
 import { assistanceWindow } from '../src/duty-assistance-state.js';
+import {previewKey} from '../src/server-preview-flow.js';
 const isAdmin = new URLSearchParams(location.search).get('role') === 'admin';
 const isUnbound = new URLSearchParams(location.search).get('role') === 'guest';
 const legacyAdmin = new URLSearchParams(location.search).get('legacyAdmin') === '1';
-const uid = isUnbound ? 'preview-unbound' : isAdmin ? 'preview-admin' : new URLSearchParams(location.search).get('role') === 'helper' ? 'preview-second' : 'preview-user';
+const serverTest = new URLSearchParams(location.search).get('role') === 'server-test'
+    || (location.pathname.endsWith('/server.html') && !new URLSearchParams(location.search).has('role'));
+const multiStudent = import.meta.env.VITE_MULTI177 === true
+    ? ({lin:'multi-lin',chen:'multi-chen'})[new URLSearchParams(location.search).get('role')] : null;
+const uid = multiStudent || (serverTest ? 'preview-labtest' : isUnbound ? 'preview-unbound' : isAdmin ? 'preview-admin' : new URLSearchParams(location.search).get('role') === 'helper' ? 'preview-second' : 'preview-user');
 const approvedPreview = import.meta.env.VITE_ACCESS_MODEL === 'approved';
 const user = { uid, displayName: '預覽成員', email: `${uid}@example.test`, emailVerified: true,
     getIdTokenResult: async () => ({ claims: { email: `${uid}@example.test`, email_verified: true }, signInProvider: 'google.com' }) };
@@ -67,6 +72,59 @@ if (['carryover', 'completed'].includes(dutyState)) {
 }
 if (new URLSearchParams(location.search).get('empty') === '1') { fixtures.projects = []; fixtures.employments = []; }
 if (approvedPreview) {
+    {
+        members.push({Student_ID:'preview-test177', Name_Ch:'測試同學', Google_UID:'preview-labtest',
+            Google_Email:'preview-labtest@example.test', Role:'User', Status:'Active', Degree:'Master'});
+        const at = new Date().toISOString();
+        const sample=new URLSearchParams(location.search).get('sample');
+        const seconds=sample==='missing'?1860:sample==='late'?720:0;
+        const sampleAt=new Date(Date.now()-seconds*1000).toISOString();
+        fixtures.server_summary = [{ _id:'177', at:sampleAt, cpu:63.7, ram:41.2, totalMiB:262144 }];
+        fixtures.server_private = [{ _id:'177', at:sampleAt, report:JSON.stringify({
+            audit:'ok', skipped:2,
+            rdp:[{account:'labtest177',active:true},{account:'lab02',active:false},{account:'auo1',active:true}],
+            users:[{account:'labtest177', cpu:42.1, mib:32256},{account:'lab02',cpu:14.4,mib:8650},{account:'auo1',cpu:4.2,mib:2120}],
+            alerts:[{account:'labtest177',type:'failures',count:6}],
+            logins:[{account:'labtest177',at,count:2}]
+        }) }];
+        const gib=2**30;
+        fixtures.server_storage=[{_id:'177',at,report:JSON.stringify({
+            volumes:[{drive:'C:',total:512*gib,free:41*gib},{drive:'E:',total:8192*gib,free:3660*gib}],
+            users:[{account:'labtest177',label:'測試同學',drive:'E:',used:723*gib,skipped:0},
+                {account:'labtest177',label:'測試同學',drive:'C:',used:17*gib,skipped:0},
+                {account:'lab02',label:'陳同學',drive:'C:',used:113*gib,skipped:2},
+                {account:'auo1',drive:'E:',used:280*gib,skipped:0}]
+        })}];
+        fixtures.server_names=[{_id:'preview-labtest',account:'labtest177'},{_id:'preview-second',account:'lab02'}];
+        fixtures.server_usage=[
+            {_id:'177',at:sampleAt,rows:JSON.stringify([{label:'測試同學',cpu:42.1,mib:32256},{label:'陳同學',cpu:14.4,mib:8650},{label:'auo1',cpu:4.2,mib:2120}])},
+            {_id:'next',at,rows:JSON.stringify([{label:'測試同學',cpu:12.7,mib:9318}])}];
+        fixtures.server_hosts=[{_id:'177',label:'伺服器 177',enabled:true},
+            {_id:'next',label:'新主機（模擬）',enabled:true},{_id:'176',label:'伺服器 176',enabled:false}];
+        fixtures.server_summary.push({_id:'next', at, cpu:16.8, ram:27.2, totalMiB:131072});
+        fixtures.server_private.push({_id:'next',at,report:JSON.stringify({
+            audit:'ok',rdp:[{account:'labtest177',active:false}],users:[{account:'labtest177',cpu:12.7,mib:9318}],alerts:[],logins:[],minutes:10
+        })});
+        fixtures['server_hosts/177/links'] = [{_id:'preview-labtest',student:'preview-test177',account:'labtest177'},
+            {_id:'preview-second',student:'preview-b',account:'lab02'}];
+        fixtures['server_hosts/next/links'] = [{_id:'preview-labtest',student:'preview-test177',account:'labtest177'}];
+        try {
+            const book=JSON.parse(sessionStorage.getItem(previewKey)||'{}');
+            if(book.name)fixtures.server_names.push({_id:'preview-user',account:book.name});
+            for (const h of ['177','next']) {
+                if(book[h]==='linked')fixtures['server_hosts/'+h+'/links'].push({_id:'preview-user',student:'preview-a',account:book.name});
+                const base='server_hosts/'+h+'/';
+                fixtures[base+'aliases'] = fixtures[base+'links'].map(x=>({_id:x.account,uid:x._id}));
+                const saved = sessionStorage.getItem('goodlab-fake-'+base+'vault/'+uid);
+                fixtures[base+'vault'] = saved ? [JSON.parse(saved)] : [];
+            }
+        } catch {
+            // The in-memory fixtures remain usable when browser storage is restricted.
+            document.addEventListener('DOMContentLoaded', () => {
+                document.getElementById('demo')?.append('　瀏覽器未開放分頁儲存，請改用本機預覽網址。');
+            });
+        }
+    }
     members.push({ Student_ID: 'preview-new', Name_Ch: '待開通同學', Name_En: '', Role: 'User',
         Status: 'Active', Degree: 'Master', Enrollment_Date: week, Google_UID: null });
     // Local-only layout fixture for the duty invitation dialog.
@@ -76,12 +134,18 @@ if (approvedPreview) {
                 Degree:'Master', Enrollment_Date:week, Google_UID:'preview-roster-'+i});
         }
     }
+    if (import.meta.env.VITE_MULTI177 === true) {
+        for (const [Google_UID,Student_ID,Name_Ch] of [['multi-lin','r15999001','林同學'],['multi-chen','r15999002','陳同學']]) {
+            members.push({Student_ID,Name_Ch,Google_UID,Google_Email:Google_UID+'@example.test',
+                Role:'User',Status:'Active',Degree:'Master',Enrollment_Date:'2025-09-01'});
+        }
+    }
     fixtures.member_access = members.filter(m => m.Google_UID).map(m => ({ _id: m.Google_UID,
         student_id: m.Student_ID, email: m.Google_Email || `${m.Google_UID}@example.test`, role: m.Role, approved_at: '2026-01-01T00:00:00.000Z' }));
     fixtures.member_directory = members.map(m => ({ Student_ID: m.Student_ID, Name_Ch: m.Name_Ch,
         Name_En: m.Name_En || '', Degree: m.Degree, Status: m.Status, Role: m.Role, Enrollment_Date: m.Enrollment_Date || '',
         duty_access_at: m.Google_UID ? '2026-01-01T00:00:00.000Z' : null }));
-    fixtures.access_requests = [{ _id: 'preview-unbound', student_id: 'preview-new',
+    fixtures.access_requests = import.meta.env.VITE_ACCOUNT_LAB === true ? [] : [{ _id: 'preview-unbound', student_id: 'preview-new',
         email: 'preview-unbound@example.test', display_name: '預覽成員' }];
     if (new URLSearchParams(location.search).get('recovery') === '1') {
         const pending = members.find(m => m.Student_ID === 'preview-new');
@@ -96,7 +160,7 @@ if (approvedPreview) {
     fixtures.duty_events = [{ _id: 'preview-admin-event', week: anchor, kind: 'admin', at: new Date().toISOString(),
         to_student: 'preview-b', to_name: '陳同學', reason: '示範管理員調整排班' }];
 }
-export const db = {}, auth = {}, provider = {};
+export const db = {}, auth = import.meta.env.VITE_MULTI177 === true ? {currentUser:user} : {}, provider = {};
 export const collection = (_db, path) => ({ path });
 export const doc = (_db, ...parts) => ({ path: parts.join('/'), isDoc: true });
 export const where = (field, op, value) => ({ field, op, value });
@@ -118,12 +182,16 @@ document.addEventListener('click', event => {
     }
     if (event.target.id === 'preview-refresh') [...refreshers].forEach(refresh => refresh());
 });
+function fixturePath(ref) {
+    const index=ref.path.lastIndexOf('/');
+    return ref.isDoc ? [ref.path.slice(0,index),ref.path.slice(index+1)] : [ref.path];
+}
 export function onSnapshot(source, optionsOrNext, maybeNext) {
     const next = typeof optionsOrNext === 'function' ? optionsOrNext : maybeNext;
     let live = true;
     const refresh = () => {
         if (!live) return;
-        const [name, id] = source.path.split('/');
+        const [name, id] = fixturePath(source);
         let rows = fixtures[name] || [];
         if (source.filters) rows = rows.filter(row => source.filters.every(filter => row[filter.field] === filter.value));
         const snapshots = rows.map(row => ({ id: row._id || row.Student_ID || row.Property_ID || row.Instrument_ID || row.Txn_ID,
@@ -138,12 +206,16 @@ export const onAuthStateChanged = (_auth, next) => { queueMicrotask(() => next(u
 const denyWrite = async () => { throw new Error('這是本地假資料預覽，儲存功能停用。'); };
 const fixtureId = row => row._id || row.Student_ID || row.Property_ID || row.Txn_ID || row.Log_ID || row.Instrument_ID;
 function readFixture(ref) {
-    const [name, id] = ref.path.split('/');
+    const [name, id] = fixturePath(ref);
     const data = fixtures[name]?.find(row => fixtureId(row) === id);
     return { ref, id, exists: () => Boolean(data), data: () => data ? structuredClone(data) : undefined };
 }
 function applyFixtureWrite(kind, ref, payload, options) {
-    const [name, id] = ref.path.split('/');
+    const [name, id] = fixturePath(ref);
+    if (name.endsWith('/vault')) {
+        if (kind === 'delete') sessionStorage.removeItem('goodlab-fake-' + ref.path);
+        else sessionStorage.setItem('goodlab-fake-' + ref.path, JSON.stringify({...payload,_id:id}));
+    }
     fixtures[name] ??= [];
     const index = fixtures[name].findIndex(row => fixtureId(row) === id);
     if (kind === 'delete') { if (index >= 0) fixtures[name].splice(index, 1); return; }

@@ -20,7 +20,7 @@ const adapter={name:'student-only',enforce:'pre',
             let s=code.replaceAll('\r\n','\n').replaceAll(/\bpreview-a\b(?!-)/g,'r15999001').replaceAll('preview-user@example.test','lin@example.test')
                 .replace('http://127.0.0.1:8091/scripts/preview-manual.html','');
             s=replace(s,"new URLSearchParams(location.search).get('role') === 'admin'","demoRole === 'admin'");
-            s=replace(s,"const uid = isUnbound", "const uid = demoRole === 'helper' ? 'preview-second' : demoRole !== 'admin' ? 'preview-user' : isUnbound");
+            s=replace(s,"const uid = multiStudent ||", "const uid = demoRole === 'helper' ? 'preview-second' : demoRole !== 'admin' ? 'preview-user' :");
             s=replace(s,'const user = {', "const user = demoRole==='out'?null:{");
             s=s.replaceAll('`\${uid}@example.test`',"(isAdmin?'preview-admin@example.test':'lin@example.test')").replace("displayName: '預覽成員'","displayName: '林同學'");
             s=s.replaceAll("isAdmin?'preview-admin@example.test':'lin@example.test'","isAdmin?'preview-admin@example.test':demoRole==='helper'?'preview-second@example.test':'lin@example.test'");
@@ -28,9 +28,18 @@ const adapter={name:'student-only',enforce:'pre',
             s=replace(s,'export const signInWithPopup = denyWrite, signOut = denyWrite;', "export const signInWithPopup = () => showLogin(), signOut = () => go('out','welcome');");
             s=replace(s,'shared?.postMessage({ kind: \'state\', fixtures });\n    queueMicrotask', "persistDemo();\n    queueMicrotask");
             s=replace(s,"const previewSession = new URLSearchParams(location.search).get('session');","const previewSession = null;");
+            s=replace(s,'refreshers.add(refresh);',"refresh.demoLive=['server_summary','server_usage','server_private'].includes(fixturePath(source)[0]);refreshers.add(refresh);");
             return "const demoRole=sessionStorage.getItem('gd-role')||'out';\n"+s;
         }
-        if(id.replaceAll('\\','/').endsWith('/src/app.js'))return code.replaceAll('window.location.hash','location.hash');
+        if(id.replaceAll("\\","/").endsWith('/src/server-preview-flow.js')){
+            code=replace(code,"'goodlab-account-request-v1'","'gd-server'");
+            return replace(code,"history.replaceState(null,'',url.href);","sessionStorage.setItem('gd-host',host);");
+        }
+        if(id.replaceAll("\\","/").endsWith('/src/servers.js')){
+            code=replace(code,"new URLSearchParams(location.search).get('host')","sessionStorage.getItem('gd-host')");
+            return code.replaceAll('navigator.onLine','true');
+        }
+        if(id.replaceAll("\\","/").endsWith('/src/app.js'))return replace(code.replaceAll('window.location.hash','location.hash'),"history.replaceState(history.state, '', url);","sessionStorage.setItem('gd-host',host);");
     }};
 const result=await build({...preview,define:{...preview.define,'import.meta.env.VITE_STUDENT_DEMO':'true'},plugins:[adapter,...preview.plugins],configFile:false,publicDir:false,logLevel:'error',
     build:{write:false,cssCodeSplit:false,rollupOptions:{input:'src/app.js',output:{format:'iife'}}}});
@@ -64,3 +73,5 @@ else {
     mkdirSync('.local-tools/student-demo',{recursive:true});
     writeFileSync('.local-tools/student-demo/GOODLAB-Demo.html',html);
 }
+
+
