@@ -5,15 +5,16 @@
  * routines/{id}: {
  *   name, category, schedule_type, interval_value, interval_unit, interval_days,
  *   last_done, next_due, schedule_anchor, completed, completed_at, remind_days,
- *   url, notes, visible_to_users, created_at, updated_at
+ *   url, description, notes, visible_to_users, created_at, updated_at
  * }
  */
 import { db, doc, setDoc, deleteDoc } from './firebase.js';
 import { ROUTINE_CATEGORIES } from './constants.js';
+import { boardToday } from './overview-board.js';
+import { publicationSwitch, isPublished, renderArchive } from './board-ui.js';
 import { generateId } from './utils.js';
 import {
     ROUTINE_UNIT_LABELS,
-    toLocalDateString,
     parseLocalDate,
     getRoutineScheduleType,
     getRoutineInterval,
@@ -23,7 +24,7 @@ import {
 } from './routine-schedule.js';
 
 const ROUTINE_FILTERS = [
-    { value: 'all', label: '全部' },
+    { value: 'all', label: '全部行事' },
     ...ROUTINE_CATEGORIES.map(category => ({ value: category, label: category }))
 ];
 
@@ -69,13 +70,6 @@ function sortRoutineItems(a, b) {
 export const routineModule = {
     routineFilter: 'all',
 
-    getUpcomingRoutines: function(limit = 5) {
-        return [...this.data.routines]
-            .filter(routine => routine.next_due && !isCompletedOneTime(routine))
-            .sort(sortRoutineItems)
-            .slice(0, limit);
-    },
-
     getRoutineIntervalLabel: function(routine) {
         if (getRoutineScheduleType(routine) === 'one_time') return '一次性';
         const interval = getRoutineInterval(routine);
@@ -83,19 +77,25 @@ export const routineModule = {
     },
 
     setRoutineFilter: function(filter) {
-        const allowedFilters = new Set(ROUTINE_FILTERS.map(item => item.value));
+        const allowedFilters = new Set(['notices', ...ROUTINE_FILTERS.map(item => item.value)]);
         this.routineFilter = allowedFilters.has(filter) ? filter : 'all';
         this.renderRoutine();
     },
 
-    _renderRoutineFilters: function() {
-        return `<div class="routine-filter-tabs" role="group" aria-label="行事分類篩選">
-            ${ROUTINE_FILTERS.map(filter => {
-                const active = this.routineFilter === filter.value;
-                return `<button type="button" class="routine-filter-tab${active ? ' active' : ''}"
-                    aria-pressed="${active}" onclick="app.setRoutineFilter('${filter.value}')">${filter.label}</button>`;
-            }).join('')}
-        </div>`;
+    _routineToolbar() {
+        const notices = this.routineFilter === 'notices';
+        return `<div class="board-toolbar">
+            <div class="routine-filter-tabs" role="group" aria-label="公告與行事">
+                <button type="button" class="routine-filter-tab" aria-pressed="${notices}" onclick="app.setRoutineFilter('notices')">公告</button>
+                <button type="button" class="routine-filter-tab" aria-pressed="${!notices}" onclick="app.setRoutineFilter('all')">行事</button>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" onclick="app.${notices ? 'openOverviewNoticeComposer' : 'openRoutineEditModal'}()">
+                <i class="ph ph-plus" aria-hidden="true"></i>新增${notices ? '公告' : '行事'}
+            </button>
+        </div>${notices ? '' : `<div class="board-categories" role="group" aria-label="行事分類">
+            ${ROUTINE_FILTERS.map(filter => `<button type="button" aria-pressed="${this.routineFilter === filter.value}"
+                onclick="app.setRoutineFilter('${filter.value}')">${filter.label}</button>`).join('')}
+        </div>`}`;
     },
 
     _getFilteredRoutines: function() {
@@ -113,20 +113,23 @@ export const routineModule = {
             return;
         }
 
+        if (this.routineFilter === 'notices') {
+            container.innerHTML = this._routineToolbar() + renderArchive(this.data, this.realtimeLoadState);
+            return;
+        }
         this._renderRoutineOverview(container);
     },
 
     _renderRoutineOverview: function(container) {
         const routines = [...this._getFilteredRoutines()].sort(sortRoutineItems);
-        const today = toLocalDateString(new Date());
+        const today = boardToday();
         const rows = routines.map(routine => {
             const category = normalizeRoutineCategory(routine.category);
             const completed = isCompletedOneTime(routine);
             const dueDate = parseLocalDate(routine.next_due);
             const todayDate = parseLocalDate(today);
             const daysUntil = dueDate ? Math.round((dueDate - todayDate) / 86400000) : null;
-            const warnDays = Array.isArray(routine.remind_days) ? routine.remind_days : [7, 3, 0];
-            const warningThreshold = Math.max(...warnDays, 0);
+            const warningThreshold = 7;
             let statusClass = 'routine-status-ok';
             let statusIcon = 'ph-check-circle';
             let statusText = '正常';
@@ -161,30 +164,25 @@ export const routineModule = {
             return `<tr${completed ? ' class="routine-row-completed"' : ''}>
                 <td class="routine-complete-column">
                     <input type="checkbox" aria-label="${completed ? `${safeName} 已完成` : `將 ${safeName} 標記為今天完成`}"
-                        ${completed ? 'checked disabled' : `onchange="app.completeRoutine('${routine._id}')"`}>
+                        ${completed ? 'checked disabled' : `data-id="${escapeHtml(routine._id)}" onchange="app.completeRoutine(this.dataset.id)"`}>
                 </td>
                 <td class="routine-item-cell">
                     <span class="routine-category-label ${routineCategoryClass(category)}">${escapeHtml(category)}</span>
                     <span class="routine-overview-item-name">${nameHtml}</span>
                     <small class="routine-visibility">${routine.visible_to_users ? '成員可見' : '僅管理員'}</small>
+                    ${routine.description ? `<div class="routine-notes">${escapeHtml(routine.description)}</div>` : ''}
                     ${routine.notes ? `<div class="routine-notes">${this._linkifyText(escapeHtml(routine.notes))}</div>` : ''}
                 </td>
                 <td class="routine-cycle-cell">${this.getRoutineIntervalLabel(routine)}</td>
-                <td class="date-cell">${routine.last_done || '-'}</td>
-                <td class="date-cell">${routine.next_due || '-'}</td>
+                <td class="date-cell">${escapeHtml(routine.last_done || '-')}</td>
+                <td class="date-cell">${escapeHtml(routine.next_due || '-')}</td>
                 <td class="routine-status-cell"><span class="${statusClass}"><i class="ph ${statusIcon}" aria-hidden="true"></i> ${statusText}</span></td>
-                <td><button type="button" class="btn btn-secondary btn-sm" aria-label="編輯 ${safeName}" onclick="app.openRoutineEditModal('${escapeHtml(routine._id)}')">編輯</button></td>
+                <td><button type="button" class="btn btn-secondary btn-sm" aria-label="編輯 ${safeName}" data-id="${escapeHtml(routine._id)}" onclick="app.openRoutineEditModal(this.dataset.id)">編輯</button></td>
             </tr>`;
         }).join('');
 
         container.innerHTML = `
-            <div class="section-toolbar">
-                <h2>實驗室行事</h2>
-                <button type="button" class="btn btn-primary btn-sm" onclick="app.openRoutineEditModal()">
-                    <i class="ph ph-plus" aria-hidden="true"></i> 新增行事
-                </button>
-            </div>
-            ${this._renderRoutineFilters()}
+            ${this._routineToolbar()}
             ${routines.length ? `<div class="table-container"><table class="routine-table routine-overview-table">
                     <colgroup>
                         <col class="routine-col-complete">
@@ -222,10 +220,11 @@ export const routineModule = {
     },
 
     completeRoutine: async function(id) {
+        if (this.currentRole !== 'Admin') return;
         const routine = this.data.routines.find(item => item._id === id);
         if (!routine) return;
 
-        const today = toLocalDateString(new Date());
+        const today = boardToday();
         const oneTime = getRoutineScheduleType(routine) === 'one_time';
         const now = new Date().toISOString();
         const payload = oneTime
@@ -270,11 +269,13 @@ export const routineModule = {
                     <button type="button" class="close" aria-label="關閉" onclick="app.closeModal('routine-edit-modal')">&times;</button>
                 </div>
                 <div class="modal-body">
-                    <input type="hidden" id="routine-edit-id" value="${id || ''}">
-                    <div class="form-group"><label for="routine-name">項目</label><input type="text" id="routine-name" value="${escapeHtml(routine?.name || '')}" required></div>
+                    <input type="hidden" id="routine-edit-id" value="${escapeHtml(id || '')}">
+                    <div class="form-group">
+                        <div class="publication-heading"><label for="routine-name">項目</label>${publicationSwitch('routine-visible', routine?.visible_to_users)}</div>
+                        <input type="text" id="routine-name" value="${escapeHtml(routine?.name || '')}" required></div>
                     <div class="form-row-two">
-                        <div class="form-group"><label for="routine-category">分類</label><select id="routine-category">${categoryOptions}</select></div>
-                        <div class="form-group"><label for="routine-schedule-type">執行方式</label><select id="routine-schedule-type" onchange="app.toggleRoutineScheduleFields()">
+                        <div class="form-group"><label for="routine-category">分類</label><select id="routine-category" onchange="app.suggestRoutineSchedule()">${categoryOptions}</select></div>
+                        <div class="form-group"><label for="routine-schedule-type">執行方式</label><select id="routine-schedule-type" onchange="this.dataset.manual=1;app.toggleRoutineScheduleFields()">
                             <option value="recurring" ${scheduleType === 'recurring' ? 'selected' : ''}>週期性</option>
                             <option value="one_time" ${scheduleType === 'one_time' ? 'selected' : ''}>一次性</option>
                         </select></div>
@@ -287,23 +288,38 @@ export const routineModule = {
                             <option value="year" ${interval.unit === 'year' ? 'selected' : ''}>年</option>
                         </select></div>
                     </div>
-                    <div id="routine-schedule-help" class="form-help routine-schedule-help"></div>
-                    <div class="form-row-two">
-                        <div class="form-group"><label for="routine-last-done">上次完成日期</label><input type="date" id="routine-last-done" value="${routine?.last_done || ''}"></div>
-                        <div class="form-group"><label for="routine-next-due" id="routine-next-due-label">下次日期</label><input type="date" id="routine-next-due" value="${routine?.next_due || ''}"></div>
+                    <div class="form-row-two routine-dates">
+                        <div class="form-group" id="routine-last-field"><label for="routine-last-done">上次完成日期</label><input type="date" id="routine-last-done" value="${escapeHtml(routine?.last_done || '')}"></div>
+                        <div class="form-group"><label for="routine-next-due" id="routine-next-due-label">下次日期</label><input type="date" id="routine-next-due" aria-describedby="routine-schedule-help" value="${escapeHtml(routine?.next_due || '')}"></div>
                     </div>
-                    <div class="form-group"><label for="routine-remind">提前提醒天數</label><input type="text" id="routine-remind" value="${escapeHtml((routine?.remind_days || [7, 3, 0]).join(','))}" aria-describedby="routine-remind-help"><div id="routine-remind-help" class="form-help">用逗號分隔，例如 7,3,0。</div></div>
+                    <div id="routine-schedule-help" class="form-help routine-schedule-help" aria-live="polite"></div>
+                    <div class="form-group"><label for="routine-description">行事說明（選填）</label><textarea id="routine-description" rows="2" placeholder="顯示在總覽的活動資訊">${escapeHtml(routine?.description || '')}</textarea></div>
+                    <details class="editor-options" ${routine?.url || routine?.notes ? 'open' : ''}>
+                    <summary>相關連結與備註</summary>
                     <div class="form-group"><label for="routine-url">相關連結（選填）</label><input type="url" id="routine-url" value="${escapeHtml(routine?.url || '')}"></div>
-                    <div class="form-group"><label for="routine-notes">備註（選填）</label><textarea id="routine-notes" rows="4">${escapeHtml(routine?.notes || '')}</textarea></div>
-                    <label class="overview-check"><input type="checkbox" id="routine-visible" ${routine?.visible_to_users ? 'checked' : ''}>顯示於一般成員總覽</label>
+                    <div class="form-group"><label for="routine-notes">備註（不顯示於總覽）</label><textarea id="routine-notes" rows="2">${escapeHtml(routine?.notes || '')}</textarea></div>
+                    </details>
                 </div>
                 <div class="modal-footer">
-                    ${routine ? `<button type="button" class="btn btn-secondary btn-icon-danger" onclick="app.deleteRoutineItem('${escapeHtml(id)}')">刪除行事</button>` : ''}
+                    ${routine ? `<button type="button" class="btn btn-secondary btn-icon-danger" data-id="${escapeHtml(id)}" onclick="app.deleteRoutineItem(this.dataset.id)">刪除行事</button>` : ''}
                     <button class="btn btn-secondary" onclick="app.closeModal('routine-edit-modal')">取消</button>
                     <button class="btn btn-primary" id="btn-save-routine" onclick="app.saveRoutineItem()">儲存</button>
                 </div>
             </div>`;
         document.body.appendChild(modal);
+        const due = document.getElementById('routine-next-due');
+        if (routine?.completed) {
+            due.dataset.completed = 'true';
+            due.addEventListener('input', () => this.toggleRoutineScheduleFields());
+        }
+        document.getElementById('routine-visible').addEventListener('click', () => this.toggleRoutineScheduleFields());
+        this.toggleRoutineScheduleFields();
+    },
+
+    suggestRoutineSchedule() {
+        const type = document.getElementById('routine-schedule-type');
+        if (document.getElementById('routine-edit-id').value || type.dataset.manual) return;
+        type.value = document.getElementById('routine-category').value === '活動' ? 'one_time' : 'recurring';
         this.toggleRoutineScheduleFields();
     },
 
@@ -317,15 +333,28 @@ export const routineModule = {
         if (!typeSelect || !intervalFields) return;
 
         const oneTime = typeSelect.value === 'one_time';
+        document.getElementById('routine-last-field').hidden = oneTime;
+        document.getElementById('routine-last-done').disabled = oneTime;
         intervalFields.hidden = oneTime;
         intervalValue.disabled = oneTime;
         intervalUnit.disabled = oneTime;
-        if (help) {
-            help.textContent = oneTime
-                ? '一次性項目完成後會保留紀錄，不再產生下一次日期。'
-                : '下次日期也是固定排程的基準；延後完成不會改變節奏。若日期曾經偏移，請把下次日期改回正確日期一次。';
-        }
+        const audience = isPublished('routine-visible') ? '成員與管理員' : '管理員';
+        const due = document.getElementById('routine-next-due');
+        if (help) help.textContent = oneTime && due.dataset.completed && !due.value
+            ? '已完成，不再提醒。填入新日期可重新排定。'
+            : `7 天前和當天寄信提醒${audience}。`;
         if (dueLabel) dueLabel.textContent = oneTime ? '預定日期' : '下次日期';
+    },
+
+    hasLinkedNotices: function(id, publishedOnly) {
+        if (this.realtimeLoadState.bulletins !== 'loaded') {
+            this.showNotification('尚未讀到公告，無法確認連結，請稍後再試。', 'error');
+            return true;
+        }
+        const linked = this.data.bulletins.find(n => n.routine_id === id && (!publishedOnly || n.published));
+        if (!linked) return false;
+        this.showNotification('請先到「公告與行事」的公告分頁，將舊公告改為獨立公告' + (publishedOnly ? '或關閉公告顯示' : '') + '。', 'error');
+        return true;
     },
 
     saveRoutineItem: async function() {
@@ -338,10 +367,8 @@ export const routineModule = {
         const oneTime = scheduleType === 'one_time';
         const intervalValue = oneTime ? null : Math.max(1, parseInt(document.getElementById('routine-interval-value').value, 10) || 1);
         const intervalUnit = oneTime ? null : document.getElementById('routine-interval-unit').value;
-        const lastDone = document.getElementById('routine-last-done').value || null;
+        const lastDone = oneTime ? null : document.getElementById('routine-last-done').value || null;
         let nextDue = document.getElementById('routine-next-due').value || null;
-        const remindDays = document.getElementById('routine-remind').value
-            .split(',').map(value => parseInt(value.trim(), 10)).filter(Number.isFinite);
 
         if (!name) {
             this.showNotification('請輸入項目名稱', 'warning');
@@ -359,6 +386,11 @@ export const routineModule = {
             nextDue = addRoutineInterval(lastDone, { interval_value: intervalValue, interval_unit: intervalUnit });
         }
 
+        if (!oneTime && !nextDue) {
+            this.showNotification('請設定下次日期，或填寫上次完成日期以推算。', 'warning');
+            document.getElementById('routine-next-due').focus();
+            return;
+        }
         const intervalChanged = Boolean(existing) && (
             Number(existing.interval_value) !== intervalValue || existing.interval_unit !== intervalUnit
         );
@@ -377,19 +409,22 @@ export const routineModule = {
             interval_value: intervalValue,
             interval_unit: intervalUnit,
             interval_days: oneTime ? null : routineIntervalToDays(intervalValue, intervalUnit),
-            last_done: lastDone,
+            last_done: preserveCompleted ? existing.last_done || null : lastDone,
             next_due: preserveCompleted ? null : nextDue,
             schedule_anchor: preserveCompleted ? null : scheduleAnchor,
             completed: preserveCompleted,
             completed_at: preserveCompleted ? (existing.completed_at || now) : null,
-            remind_days: remindDays.length ? remindDays : [7, 3, 0],
+            remind_days: [7, 0],
+            description: document.getElementById('routine-description').value.trim() || null,
             url: document.getElementById('routine-url').value.trim() || null,
             notes: document.getElementById('routine-notes').value.trim() || null,
-            visible_to_users: Boolean(document.getElementById('routine-visible').checked),
+            visible_to_users: isPublished('routine-visible'),
             created_at: existing?.created_at || now,
             updated_at: now
         };
 
+        if (editId && !existing) return this.showNotification('行事已刪除，請關閉編輯視窗。', 'error');
+        if (existing?.visible_to_users && !payload.visible_to_users && this.hasLinkedNotices(id, true)) return;
         const button = document.getElementById('btn-save-routine');
         button.disabled = true;
         button.textContent = '儲存中...';
@@ -407,6 +442,7 @@ export const routineModule = {
 
     deleteRoutineItem: async function(id) {
         if (this.currentRole !== 'Admin') return;
+        if (this.hasLinkedNotices(id, false)) return;
         if (!confirm('確定要刪除此行事項目？')) return;
         try {
             await deleteDoc(doc(db, 'routines', id));

@@ -26,7 +26,7 @@
                 <button id="nav-btn-overview" class="nav-item" onclick="app.switchTab('overview')"><i class="ph ph-squares-four" aria-hidden="true"></i> 總覽</button>
                 <div class="nav-group-label">日常管理</div>
                 <button id="nav-btn-logs" class="nav-item" onclick="app.switchTab('logs')"><i class="ph ph-wrench"></i> 維修紀錄</button>
-                <button id="nav-btn-routine" class="nav-item" onclick="app.switchTab('routine')"><i class="ph ph-calendar-dots" aria-hidden="true"></i> 實驗室行事</button>
+                <button id="nav-btn-routine" class="nav-item" onclick="app.switchTab('routine')"><i class="ph ph-calendar-dots" aria-hidden="true"></i> 公告與行事</button>
                 <button id="nav-btn-duty" class="nav-item" onclick="app.switchTab('duty')"><i class="ph ph-broom"></i> 值日生</button>
                 <div class="nav-group-label">設備管理</div>
                 <button id="nav-btn-servers" class="nav-item" style="display:none" onclick="app.switchTab('servers')"><i class="ph ph-hard-drives" aria-hidden="true"></i> 伺服器</button>
@@ -316,7 +316,7 @@
                     <div id="duty-history-list" class="duty-history-list" aria-live="polite"></div>
                 </section>
 
-                <!-- ======= 實驗室行事 ======= -->
+                <!-- ======= 公告與行事 ======= -->
                 <section id="page-routine" class="page-section">
                     <div id="routine-content">
                         <div style="text-align:center; padding:40px; color:var(--text-muted);">
@@ -363,7 +363,7 @@
                     <button data-nav-tab="overview" onclick="app.switchTab('overview'); app.toggleMobileMore()" class="mobile-drawer-item"><i class="ph ph-squares-four" aria-hidden="true"></i> 總覽</button>
                     <button data-nav-tab="servers" style="display:none" onclick="app.switchTab('servers'); app.toggleMobileMore()" class="mobile-drawer-item"><i class="ph ph-hard-drives" aria-hidden="true"></i> 伺服器</button>
                     <button data-nav-tab="logs" onclick="app.switchTab('logs'); app.toggleMobileMore()" class="mobile-drawer-item"><i class="ph ph-wrench"></i> 維修紀錄</button>
-                    <button data-nav-tab="routine" onclick="app.switchTab('routine'); app.toggleMobileMore()" class="mobile-drawer-item"><i class="ph ph-calendar-dots" aria-hidden="true"></i> 實驗室行事</button>
+                    <button data-nav-tab="routine" onclick="app.switchTab('routine'); app.toggleMobileMore()" class="mobile-drawer-item"><i class="ph ph-calendar-dots" aria-hidden="true"></i> 公告與行事</button>
                     <button data-nav-tab="duty" onclick="app.switchTab('duty'); app.toggleMobileMore()" class="mobile-drawer-item"><i class="ph ph-broom"></i> 值日生</button>
                     <button data-nav-tab="instruments" onclick="app.switchTab('instruments'); app.toggleMobileMore()" class="mobile-drawer-item"><i class="ph ph-microscope"></i> 儀器與產編</button>
                 </div>
@@ -563,7 +563,7 @@
                     <div class="log-problem-heading">
                         <label for="Problem_Desc">問題描述</label>
                         <input type="hidden" id="Urgency">
-                        <button type="button" id="urgent-toggle" onclick="app.toggleLogUrgency()" aria-pressed="false">
+                        <button type="button" id="urgent-toggle" class="field-toggle" onclick="app.toggleLogUrgency()" aria-pressed="false">
                             <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 18V3h12l-3 4 3 4H4"/></svg>
                             急件<span aria-hidden="true"></span>
                         </button>

@@ -1,6 +1,6 @@
 # GOODLAB — GAS 排程寄信設定指南
 
-> GAS 負責週四值日提醒、週一 Admin 週報，以及每 15 分鐘檢查一次的值日完成通知。前端不呼叫公開 GAS Webhook；代班、聘僱與財務等需要強稽核的事件郵件仍留待 Firebase Cloud Functions／notification outbox。架構決策見 [EMAIL_AUTOMATION_DECISION.md](EMAIL_AUTOMATION_DECISION.md)。
+> GAS 負責週四值日提醒、週一 Admin 週報，每 15 分鐘檢查一次的值日完成通知，以及行事前 7 天與當天的提醒。前端不呼叫公開 GAS Webhook；代班、聘僱與財務等需要強稽核的事件郵件仍留待 Firebase Cloud Functions／notification outbox。架構決策見 [EMAIL_AUTOMATION_DECISION.md](EMAIL_AUTOMATION_DECISION.md)。
 
 ## 準備好的檔案
 
@@ -86,19 +86,28 @@ Apps Script「專案設定」→「指令碼屬性」新增：
 
 ## 7. 安裝正式排程
 
-測試成功後，手動執行一次 `installTriggers`。它會先移除本專案既有的同名觸發器，再建立：
+既有三種排程正常的專案，獲准後只執行一次 `installRoutineReminderTrigger`，新增行事提醒並保留其他排程。已存在一筆行事觸發器時會略過，若重複則停止並提示檢查。全新安裝才使用 `installTriggers` 重建下表的四種排程。
 
 | 函式 | 排程 | 收件者 |
 |---|---|---|
 | `checkDutyReminder` | 每週四 22:00–23:00 | 當週未提交的值日生；若上週未完成則提醒順延後的同一人 |
-| `checkDutyCompletionNotification` | 每 15 分鐘 | Active 且 Degree 為 Master／PhD／Bachelor 類型的在學成員（BCC） |
+| `checkDutyCompletionNotification` | 每 15 分鐘 | 已核准、Active 且 Degree 為 Master／PhD／Bachelor 類型的在學成員（BCC） |
+| `checkRoutineReminders` | 每小時，台北 08 時起檢查 | 公開行事寄給核准的 Active User 與 Admin，其他行事只寄給核准的 Active Admin |
 | `checkWeeklyAdminReport` | 每週一 08:00–09:00 | Firestore 中所有 Active Admin |
 
-Apps Script 的每週觸發器會在指定小時內選擇一個時間執行，不保證整點寄出。若當週 duty document 尚未建立，提醒程式會從上一筆未提交紀錄推算順延者，因此不會因尚未開啟網站而漏信。值日完成通知不是由瀏覽器直接寄送；GAS 會輪詢本週與上週已提交紀錄，並以 Script Properties 的週次鍵避免重複寄送。
+行事提醒只查 routines 中 next_due 為當日或 7 天後的未完成項目。忽略舊 remind_days，不寄公告或固定 Meeting。每輪依核准的 Google_Email 分別寄送，每人一封，含項目名稱、日期與行事說明，不含備註。當日新增或更改的項目會於下一輪符合日期的檢查處理，最後一輪後才新增的項目不跨日補寄。
+
+防重寄由 Script Properties 的 ROUTINE_REMINDER_ 加上寄送日期、預定日期與行事 ID 控制。寄送中逐人記錄狀態，整批確認後保留 sent 14 天。中斷後保留 pending，核對寄件備份前不可自行清除。過去日期不補寄，當日已送達的項目不因更名而再次寄送。週一報表維持獨立。
+
+Apps Script 的每週觸發器會在指定小時內選擇一個時間執行，不保證整點寄出。若當週 duty document 尚未建立，提醒程式會從上一筆未提交紀錄推算順延者，因此不會因尚未開啟網站而漏信。值日完成通知不是由瀏覽器直接寄送；GAS 先核對 Script Properties 的週次鍵，略過已寄或 pending 的週次。只查上週與本週尚未寄送的單筆值日文件，有提交才讀名冊、核准資料與下一週的排班。
+
+完成通知僅寄給核准的在學成員。名冊 Email 與本人學號加上 @ntu.edu.tw 一致時優先使用台大地址，否則改用核准的 Google_Email。每人只選一個地址，去重後放入密件副本。週四提醒與週報仍用核准的 Google_Email。verifyLaunchReadiness 的 completionRecipients 和 completionNtuAddresses 顯示預計寄送的總地址數與台大地址數。
+
+若出現 Firestore HTTP 429，先查讀取配額與執行紀錄。保留原觸發器和防重寄標記，待配額恢復後核對下一次排程。沒有寄件明細時，僅憑寄出人數無法判斷個別信箱是否收到。
 
 ## 8. 驗收
 
-先手動執行不會寄給其他成員的：
+先用 showAutomationStatus 與 verifyLaunchReadiness 唯讀檢查。以下 test 開頭的函式會實際寄信，需先確認測試收件人與授權。
 
 1. `testSendToMe`
 2. `testDutyReminderToMe`
@@ -108,13 +117,13 @@ Apps Script 的每週觸發器會在指定小時內選擇一個時間執行，�
 6. `showAutomationStatus`
 7. `verifyLaunchReadiness`
 
-`checkDutyReminder` 會寄給尚未提交的當週值日生（含上週未完成的順延者），`checkDutyCompletionNotification` 會把尚未通知的完成摘要寄給全體在學成員，`checkWeeklyAdminReport` 會寄給所有 Active Admin，並標示上週是否已順延；只有在確認要送出正式信件時才手動執行，否則交由排程首次觸發。
+`checkRoutineReminders` 會寄出符合日期的行事提醒，`checkDutyReminder` 會寄給尚未提交的當週值日生（含上週未完成的順延者），`checkDutyCompletionNotification` 會把尚未通知的完成摘要寄給全體在學成員，`checkWeeklyAdminReport` 會寄給所有 Active Admin，並標示上週是否已順延；只有在確認要送出正式信件時才手動執行，否則交由排程首次觸發。
 
 `showAutomationStatus` 的執行紀錄應顯示：
 
 - `projectConfigured: true`
 - `remainingDailyQuota` 大於 0
-- 三個 trigger handler
+- 四個 trigger handler
 - 對應工作的 `lastSuccess...` 時間
 - `lastError...` 為 null 或不存在
 
@@ -123,10 +132,10 @@ Apps Script 的每週觸發器會在指定小時內選擇一個時間執行，�
 ## 正式上線當天（約 5 分鐘）
 
 1. 確認 `GOODLAB_SITE_URL` 為 `https://ntu-goodlab.github.io/goodlab-system/`。
-2. 執行 `installTriggers`；它會先清掉舊的同名 trigger，避免重複寄信。
+2. 既有專案只增設行事排程時使用 `installRoutineReminderTrigger`。全新安裝使用 `installTriggers`。
 3. 執行 `verifyLaunchReadiness`，必須看到 `READY`。
-4. 到 Apps Script 左側「觸發條件」確認只有三筆 GOODLAB 排程。
-5. 不要手動執行三個 `check...` 正式函式；讓排程依時間開始寄送即可。
+4. 到 Apps Script 左側「觸發條件」確認四種 GOODLAB 排程各一筆。
+5. 不要手動執行四個 `check...` 正式函式；讓排程依時間開始寄送即可。
 
 完成上述步驟後，寄信功能才算正式啟用。GitHub Pages 部署本身不會啟動 GAS trigger。
 
@@ -155,7 +164,7 @@ GAS 帳號不是 GOODLAB Firebase 專案成員、沒有 `Cloud Datastore Viewer`
 
 - `Role = Admin`
 - `Status = Active`
-- `Email` 格式有效
+- `Google_Email` 格式有效且與核准的 `member_access` 信箱、身分、學號相符
 
 ### 測試成功但排程沒寄
 
