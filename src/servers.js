@@ -31,7 +31,7 @@ export function mountServers(root, state, overviewAction) {
     if (!state?.member || state.status !== 'ready' || !['User','Admin'].includes(state.role)) return;
     const admin = state.role === 'Admin';
     root.innerHTML = `<div class="overview-content server-view">
-        <div class="server-top"><h2>主機狀態</h2><span>每 5 分鐘回報</span></div>
+        <div class="server-top"><h2>主機狀態</h2></div>
         <p class="server-connection" role="status" hidden></p>
         <div class="server-hosts" role="group" aria-label="選擇主機"></div>
     </div>`;
@@ -170,7 +170,14 @@ export function mountServers(root, state, overviewAction) {
                 continue;
             }
             if(!host.enabled){status.textContent='已停用';body.textContent='暫停提供服務';stamp.textContent='不接收主機回報';continue;}
-            if(!overviewAction)button.setAttribute('aria-expanded','false');
+            if(!overviewAction){
+                button.setAttribute('aria-expanded','false');
+                const footer=text('div','','host-footer');
+                const action=text('span','','host-action');
+                action.append(text('span','展開','host-expand'),text('span','收合','host-collapse'));
+                button.append(footer);
+                footer.append(stamp,action);
+            }
             button.onclick=()=>{
                if(overviewAction)return overviewAction(host.id);
                if(host.close){expanded.delete(host.id);host.close();}

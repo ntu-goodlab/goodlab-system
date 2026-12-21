@@ -138,6 +138,7 @@ export const inventoryModule = {
     // ================= 權限檢查 =================
 
     checkInvEditPermission: function() {
+        if (this.memberPreview) return false;
         if (this.currentRole === 'Admin') return !this.data.inventory.find(i => i.Property_ID === '_SETTINGS_')?.resetId;
         if (this.currentRole !== 'User') return false; // Guest 絕對不行
 

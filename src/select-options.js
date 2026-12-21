@@ -27,10 +27,18 @@ function appendSelectedLegacyItem(items, records, selectedId, getId, getLabel, i
 export function buildMemberSelectItems(members, selectedId = '', { showStudentId = true } = {}) {
     const records = Array.isArray(members) ? members : [];
     const getId = member => member?.Student_ID;
+    const seen = new Set(), duplicates = new Set();
+    if (showStudentId === 'duplicates') {
+        for (const record of records) {
+            const name = normalizeId(record?.Name_Ch);
+            if (seen.has(name)) duplicates.add(name);
+            seen.add(name);
+        }
+    }
     const getLabel = member => {
         const id = normalizeId(member?.Student_ID);
         const name = normalizeId(member?.Name_Ch) || id;
-        return showStudentId && id ? `${name} (${id})` : name;
+        return (showStudentId === true || duplicates.has(name)) && id && name !== id ? `${name} (${id})` : name;
     };
 
     const items = records

@@ -117,7 +117,7 @@ export const logsModule = {
                     }
                 },
                 { className: 'log-urgency-cell', render: row => row.Urgency >= 4
-                    ? '<span class="log-urgency is-high">急件</span>' : '<span class="log-urgency">一般</span>' },
+                    ? '<span class="log-urgency is-high"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 20 20" fill="currentColor"><path d="M3 18V2h14l-3 5 3 5H5v6Z"/></svg>急件</span>' : '<span class="log-urgency">一般</span>' },
                 { className: 'log-report-cell', render: row => `<span class="log-report-date">${escapeHtml(row.Date_Reported ? row.Date_Reported.split('T')[0].split(' ')[0] : '—')}</span><span class="log-reporter">${escapeHtml(this.getMemberName(row.Owner_ID || row.Reporter_ID || row.Reporter))}</span>` },
                 { className: 'log-instrument-cell', render: row => {
                     const inst = this.data.instruments.find(i => i.Instrument_ID === row.Instrument_ID);
@@ -213,7 +213,17 @@ export const logsModule = {
         }
 
         const use = document.getElementById('Log_Use_State');
-        use.value = data?.Use_State || 'unknown';
+        const choices = use.parentElement.querySelectorAll('[data-use]');
+        const selectUse = value => {
+            use.value = value;
+            for (const choice of choices) choice.setAttribute('aria-pressed', String(choice.dataset.use === value));
+            document.getElementById('usage-hint').textContent = value === 'unknown'
+                ? '尚未確認，使用前請先詢問負責人。'
+                : '再點一次可取消選取。結案只解除本案限制。';
+        };
+        for (const choice of choices) choice.onclick = () =>
+            selectUse(use.value === choice.dataset.use ? 'unknown' : choice.dataset.use);
+        selectUse(data?.Use_State || 'unknown');
         const selector = document.getElementById('Log_Instrument_ID');
         selector.onchange = () => {
             use.closest('.form-group').hidden = !this.data.instruments.some(i => i.Instrument_ID === selector.value);
@@ -249,6 +259,7 @@ export const logsModule = {
         const rows = [
             ['儀器', instrument?.Name || record.Instrument_ID || '未指定'],
             ['狀態', record.Status === 'Closed' ? '已結案' : '待處理'],
+            ['優先程度', record.Urgency >= 4 ? '急件' : '一般'],
             ['回報日期', record.Date_Reported || '未填寫'],
             ['問題描述', record.Problem_Desc || '未填寫'],
             ['處理方式', record.Solution || '尚未填寫處理方式'],
@@ -386,7 +397,5 @@ export const logsModule = {
         const urgent = level >= 4;
         const button = document.getElementById('urgent-toggle');
         button.setAttribute('aria-pressed', String(urgent));
-        button.textContent = urgent ? '取消急件' : '標記急件';
-        document.getElementById('urgency-label').textContent = urgent ? '急件' : '一般';
     }
 };

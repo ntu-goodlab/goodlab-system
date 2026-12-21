@@ -113,7 +113,7 @@ export function fillMemberSelect(selectId, members, selectedId = '') {
     const select = document.getElementById(selectId);
     if (!select) return;
 
-    const items = buildMemberSelectItems(members, selectedId);
+    const items = buildMemberSelectItems(members, selectedId, { showStudentId: selectId === 'Owner_ID' ? 'duplicates' : true });
     const placeholder = (!members || members.length === 0) && !selectedId
         ? '(讀取中或無成員資料)'
         : '(請選擇人員)';

@@ -108,7 +108,7 @@ export const dutyAssistanceModule = {
         const panel = document.createElement('section'); panel.id = 'duty-assistance'; panel.className = 'duty-replies';
         const addButton = (label, handler, target = panel) => {
             const b = document.createElement('button'); b.className = 'btn btn-secondary btn-sm'; b.type = 'button'; b.textContent = label;
-            b.addEventListener('click', handler); target.append(b); return b;
+            b.disabled = !!this.memberPreview; b.addEventListener('click', handler); target.append(b); return b;
         };
         if (!ready && (canRequest || visible.length)) { const p = document.createElement('p'); p.textContent = '正在確認代做邀請與可協助成員…'; panel.append(p); }
         else {

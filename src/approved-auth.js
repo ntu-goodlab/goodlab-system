@@ -7,38 +7,73 @@ import { syncDemoEntry } from './demo-entry.js';
 
 export const approvedAuthModule = {
     approvedAccessEnabled: true,
+    toggleMemberView() {
+        if (!this.canPreviewMember() || !this.guardEmploymentNavigation("overview")) return;
+        const leaving = this.memberPreview;
+        const originalTab = this.activePage;
+        this.memberPreview = !leaving;
+        this.applyMemberView();
+        if (leaving && this._adminTab) this.switchTab(this._adminTab);
+        else this.routeFromHash();
+        if (!leaving) {
+            this._adminTab = this.getAllowedTabs().includes(originalTab) ? null : originalTab;
+        }
+    },
+    canPreviewMember() {
+        const s = this._sessionState;
+        return !import.meta.env.VITE_STUDENT_DEMO && s?.status === 'ready' && s.role === 'Admin'
+            && s.member?.Status === 'Active' && s.member.Role === 'Admin' && s.uid === this.currentUser?.uid;
+    },
+    applyMemberView() {
+        const session = this._sessionState;
+        const allowed = this.canPreviewMember();
+        if (!allowed) this.memberPreview = false;
+        const toggle = document.getElementById('member-view');
+        toggle.classList.toggle('hidden', !allowed);
+        toggle.setAttribute('aria-pressed', String(!!this.memberPreview));
+        toggle.querySelector('span').textContent = this.memberPreview ? '回管理員' : '成員視角';
+        toggle.setAttribute('aria-label', this.memberPreview ? '成員唯讀預覽中，返回管理員視角' : '預覽一般成員視角');
+        toggle.title = this.memberPreview ? '返回管理員視角' : '預覽一般成員視角（唯讀）';
+        document.body.classList.toggle('member-preview', !!this.memberPreview);
+        // Use the member UI and subscriptions without changing the authenticated identity.
+        const state = this.memberPreview ? { ...session, role: 'User', preview: true,
+            member: { ...session.member, Role: 'User' }, entry: { ...session.entry, role: 'User' } } : session;
+        const priorRole = this.currentRole;
+        this._approvedState = state;
+        this.currentMember = state.member;
+        this.currentRole = state.role;
+        if (priorRole === 'Admin' && state.role !== 'Admin' || state.role === 'Guest') {
+            document.getElementById('week-detail')?.remove();
+            this.resetEmploymentEditors();
+            this._employmentSaveToken = null;
+            document.querySelectorAll('.modal:not(#bind-modal)').forEach(modal => modal.classList.add('hidden'));
+            for (const id of ['overview-content', 'duty-content', 'employment-content', 'access-requests-panel']) {
+                const element = document.getElementById(id); if (element) element.replaceChildren();
+            }
+        }
+        if (state.role === 'Guest') this.activePage = 'welcome';
+        this.syncRealtimeListeners(state.role);
+        this.syncDutyAssistance?.(state);
+        if (state.role === 'Guest' || priorRole === 'Admin' && state.role !== 'Admin') {
+            this.renderMembers(); this.renderLogs(); this.renderInstruments(); this.renderInventory();
+            this.renderAccounting(); this.renderEmployment({ preserveDrafts: false });
+        }
+        this.checkUserRole();
+    },
     setupAuthListener() {
         let identityEpoch = 0;
         this._approvedSession = createApprovedSession({
             watch: (path, next, error) => onSnapshot(doc(db, ...path.split('/')),
                 { includeMetadataChanges: true }, next, error),
             onState: state => {
-                const priorRole = this.currentRole;
-                this._approvedState = state;
-                this.currentMember = state.member;
-                this.currentRole = state.role;
-                if (priorRole === 'Admin' && state.role !== 'Admin' || state.role === 'Guest') {
-                    document.getElementById('week-detail')?.remove();
-                    this.resetEmploymentEditors();
-                    this._employmentSaveToken = null;
-                    document.querySelectorAll('.modal:not(#bind-modal)').forEach(modal => modal.classList.add('hidden'));
-                    for (const id of ['overview-content', 'duty-content', 'employment-content', 'access-requests-panel']) {
-                        const element = document.getElementById(id); if (element) element.replaceChildren();
-                    }
-                }
-                if (state.role === 'Guest') this.activePage = 'welcome';
-                this.syncRealtimeListeners(state.role);
-                this.syncDutyAssistance?.(state);
-                if (state.role === 'Guest' || priorRole === 'Admin' && state.role !== 'Admin') {
-                    this.renderMembers(); this.renderLogs(); this.renderInstruments(); this.renderInventory();
-                    this.renderAccounting(); this.renderEmployment({ preserveDrafts: false });
-                }
-                this.checkUserRole();
+                this._sessionState = state;
+                this.applyMemberView();
             }
         });
         onAuthStateChanged(auth, async user => {
             const current = ++identityEpoch;
             document.getElementById('week-detail')?.remove();
+            this.memberPreview = false;
             this.currentUser = user;
             this._approvedSession.stop();
             this.syncRealtimeListeners('Anonymous');
@@ -260,7 +295,9 @@ export const approvedAuthModule = {
                 try { await reviseRequest(db, request._id, request, reason); }
                 catch (e) { this.showNotification(e.message, 'error'); back.disabled = false; }
             };
-            row.append(text, button, back); panel.append(row);
+            const actions = document.createElement('div'); actions.className = 'request-actions';
+            actions.append(button, back);
+            row.append(text, actions); panel.append(row);
         }
     }
 };

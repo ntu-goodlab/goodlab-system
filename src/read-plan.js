@@ -17,10 +17,7 @@ export function readPlan(role, page, options = {}) {
     if (options.invited) names.add('duty_records').add(admin ? 'duty_directory' : member);
     if (admin) {
         names.add('access_requests'); // sidebar badge
-        if (page === 'overview') {
-            if (options.week?.has('logs')) names.add('logs').add('instruments');
-            if (options.week?.has('accounting')) names.add('accounting');
-        }
+        if (page === 'overview') names.add('logs').add('instruments').add('accounting');
         if (page === 'duty' || page === 'duty-history') names.add('duty_directory').add('duty_events');
         if (page === 'accounting') names.add(member).add('accounting');
         if (page === 'routine') names.add('routines').add('bulletins');

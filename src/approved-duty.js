@@ -7,7 +7,7 @@ import { advanceDutyRotation, syncDutyRotationRoster } from './duty-rotation-acc
 
 export const approvedDutyModule = {
     syncAutomaticDuty() {
-        if (!this.currentMember || this.currentRole === 'Guest' || this._autoDutyPending || !this.membersLoaded
+        if (this.memberPreview || !this.currentMember || this.currentRole === 'Guest' || this._autoDutyPending || !this.membersLoaded
             || !['duty_records', 'duty_assignments', 'duty_rotation'].every(k => this.realtimeLoadState[k] === 'loaded')) return;
         const week = this._getDutyWeekId(), state = this.data.duty_rotation.find(s => s._id === 'current');
         const current = this.data.duty_records.find(r => r._id === week);

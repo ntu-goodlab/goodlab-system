@@ -7,7 +7,7 @@ import { day, weeklyData } from './week-summary.js';
  * bulletins/{id}：一般公告
  */
 import { db, doc, setDoc, deleteDoc } from './firebase.js';
-import { DUTY_CLEANING_TASKS, DUTY_SUPPLY_ITEMS, DUTY_NOTES } from './constants.js';
+import { DUTY_CLEANING_TASKS, DUTY_SUPPLY_ITEMS } from './constants.js';
 import { formatDutyHistoryRange } from './duty-history.js';
 import { isDutySupplyReadyForSubmit } from './duty-supplies.js';
 import { captureFormDrafts, restoreFormDrafts } from './form-draft.js';
@@ -291,21 +291,13 @@ export const dashboardModule = {
                 main: `新增 ${w.created.length} · 更新 ${w.updated.length}`, sub: `目前未結案 ${w.open.length} 件`,
                 groups: { '新增回報': w.created.map(log), '舊案更新': w.updated.map(log), '目前未結案': w.open.map(log) } },
             accounting: { title:'公積金', sources:['accounting','members'], icon:'wallet',
-                main: formatMoney(this.getAccountingSummary().totalBalance), sub: `新增 ${w.entries.length} · 還款 ${w.repayments.length} · 待還 ${formatMoney(pending)}`,
+                main: formatMoney(this.getAccountingSummary().totalBalance), sub: `新增 ${w.entries.length} · 還款 ${w.repayments.length}\n待還 ${formatMoney(pending)}`,
                 groups: { '新增帳目': w.entries.map(bill), '期間還款': w.repayments.map(repayment), '目前待還': w.pending.map(bill) } },
             routine: { title:'行事', sources:['routines'], icon:'calendar-dots',
                 main: `完成 ${w.done.length} · 逾期 ${w.overdue.length}`, sub: `${w.reference} 起七天內 ${w.soon.length} 件`,
                 groups: { '期間完成': w.done.map(r => ({id:r._id, title:r.name, meta:day(r.last_done || r.completed_at)})), '逾期': w.overdue.map(task), '七天內到期': w.soon.map(task) } }
         };
-        for (const [key,c] of Object.entries(cards)) {
-            if (this.approvedAccessEnabled && ['accounting','logs'].includes(key) && !this.weekDetails.has(key)
-                && (c.sources.some(k=>this.realtimeLoadState[k] !== 'loaded') || (key==='logs' && this.activeLogScope!=='All'))) {
-                c.main = '查看統計';
-                c.sub = '點選載入本週與上週資料';
-                c.groups = {};
-                c.deferred = true;
-                continue;
-            }
+        for (const c of Object.values(cards)) {
             const states = c.sources.map(k => this.realtimeLoadState[k]);
             if (!states.every(s => s === 'loaded')) {
                 c.main = states.includes('error') ? '讀取失敗' : '載入中…';
@@ -313,14 +305,17 @@ export const dashboardModule = {
                 c.sub = '';
             }
         }
-        return { cards, period: w.start + ' – ' + w.last + (this.previousWeek ? ' · 依目前資料重算' : '') };
+        const period = w.start === w.last ? w.start : w.start + ' – ' + w.last;
+        const shortDate = date => date.slice(5).replace('-', '/');
+        const compact = w.start === w.last ? shortDate(w.start) : shortDate(w.start) + ' – ' + shortDate(w.last);
+        return { cards, period, compact };
     },
 
     _renderOperationsOverview() {
-        const { cards, period } = this._weekCards();
+        const { cards, period, compact } = this._weekCards();
         return `<section class="weekly"><div class="week-top"><div class="week-tabs">
             ${['本週總覽','上週總覽'].map((label,i) => `<button aria-pressed="${Boolean(i) === Boolean(this.previousWeek)}" onclick="app.previousWeek=${Boolean(i)};app.renderOverview()">${label}</button>`).join('')}
-            </div><small>${period}</small></div><div class="week-grid">
+            </div><small class="week-period" title="${period}"><span>${period}</span><span>${compact}</span></small></div><div class="week-grid">
             ${Object.entries(cards).map(([key,c]) => `<button class="week-card" onclick="app.openWeekDetail('${key}')">
             <span><i class="ph ph-${c.icon}"></i> ${c.title}<i class="ph ph-caret-right"></i></span>
             <strong>${escapeHtml(c.main)}</strong><small>${escapeHtml(c.sub)}</small></button>`).join('')}</div></section>`;
@@ -330,12 +325,6 @@ export const dashboardModule = {
         if (this.currentRole !== 'Admin') return;
         const { cards, period } = this._weekCards();
         const c = cards[key];
-        if (c.deferred) {
-            this.weekDetails.add(key);
-            this.syncRealtimeListeners('Admin');
-            this.renderOverview();
-            return;
-        }
         if (!c.sources.every(k => this.realtimeLoadState[k] === 'loaded')) return;
         const dialog = document.createElement('dialog');
         dialog.id = 'week-detail';
@@ -397,19 +386,6 @@ export const dashboardModule = {
         </section>`;
     },
 
-    _renderQuickLinks: function() {
-        const vendorResource = DUTY_NOTES.find(note => note.link)?.link;
-        return `<section class="overview-panel" aria-labelledby="overview-links-heading">
-            <div class="overview-panel-header"><div><h3 id="overview-links-heading">常用入口</h3><p>快速進入常用工作與資料</p></div></div>
-            <div class="overview-shortcuts">
-                <button type="button" onclick="app.switchTab('duty')"><i class="ph ph-broom" aria-hidden="true"></i><span><strong>值日生工作</strong><small>清潔與耗材清點</small></span></button>
-                <button type="button" onclick="app.switchTab('logs')"><i class="ph ph-wrench" aria-hidden="true"></i><span><strong>維修紀錄</strong><small>查看故障與處理進度</small></span></button>
-                <button type="button" onclick="app.switchTab('instruments')"><i class="ph ph-microscope" aria-hidden="true"></i><span><strong>儀器與產編</strong><small>查詢設備或年度盤點</small></span></button>
-                ${vendorResource ? `<a href="${safeUrl(vendorResource.url)}" target="_blank" rel="noopener noreferrer"><i class="ph ph-address-book" aria-hidden="true"></i><span><strong>廠商聯絡資料</strong><small>${escapeHtml(vendorResource.label)}</small></span></a>` : ''}
-            </div>
-        </section>`;
-    },
-
     _renderMeetingEditor: function(meeting) {
         return `<section class="overview-inline-editor" data-draft-key="meeting" aria-labelledby="meeting-editor-heading">
             <div class="overview-editor-heading"><div><h4 id="meeting-editor-heading">編輯本學期 Meeting</h4><p>變更會直接顯示在這張資訊卡。</p></div></div>
@@ -464,8 +440,7 @@ export const dashboardModule = {
         const isAdmin = this.currentRole === 'Admin';
         const dutyData = this._getOverviewDutyData();
         const tasks = this._getOverviewTasks(dutyData);
-        const updates = `<button type="button" class="release-note" onclick="app.directorySection='alumni';document.getElementById('search-member').value='';app.switchTab('members');app.showPapers(false);document.getElementById('member-list').scrollIntoView({block:'start'})">
-            <i class="ph ph-megaphone-simple" aria-hidden="true"></i><span>名冊更新 · 歷屆成員可依學位及年份查詢</span><i class="ph ph-caret-right" aria-hidden="true"></i></button>`;
+        const updates = `<div class="release-note"><strong>更新</strong><button type="button" onclick="app.switchTab('servers')">Server 即時監控</button><span aria-hidden="true">·</span><button type="button" onclick="app.directorySection='alumni';document.getElementById('search-member').value='';app.switchTab('members');app.showPapers(false);document.getElementById('member-list').scrollIntoView({block:'start'})">歷屆成員與學位查詢</button></div>`;
 
         if (isAdmin) {
             container.innerHTML = `
@@ -483,8 +458,7 @@ export const dashboardModule = {
             ${this._renderOverviewTasks(tasks)}
             ${dutyData.isCurrentUser && !dutyData.submitted ? '' : this._renderStatusStrip(dutyData, false)}
             ${this._renderBulletins(false)}
-            ${this._renderRoutineSummary(false)}
-            ${this._renderQuickLinks()}`;
+            ${this._renderRoutineSummary(false)}`;
     },
 
     toggleOverviewEditor: function() {
