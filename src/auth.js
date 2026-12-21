@@ -5,7 +5,7 @@
 import { auth, provider, db, doc, onSnapshot, updateDoc, signInWithPopup, onAuthStateChanged, signOut } from './firebase.js';
 import { showNotification, closeModal } from './ui.js';
 import { escapeHtml } from './utils.js';
-import { getMobileNavigationLayout } from './mobile-navigation.js';
+import { getMobileNavigationLayout, memberNavigation } from './mobile-navigation.js';
 import { resolveAdminAccess } from './admin-access.js';
 
 export const authModule = {
@@ -279,9 +279,9 @@ export const authModule = {
             if (desktopButton) desktopButton.style.display = allowedSet.has(id) ? 'flex' : 'none';
         });
 
-        // 現有四個常用入口維持優先；五個以內全部直接顯示。
+        const memberView = this.currentRole === 'User';
         const mobileLayout = getMobileNavigationLayout(allowedIds, {
-            priorityIds: ['overview', 'duty', 'accounting', 'logs', 'instruments']
+            priorityIds: memberView ? memberNavigation : ['overview', 'duty', 'accounting', 'logs', 'instruments']
         });
         const directSet = new Set(mobileLayout.directIds);
         const overflowSet = new Set(mobileLayout.overflowIds);
@@ -304,9 +304,7 @@ export const authModule = {
             moreBtn.style.display = mobileLayout.showMore ? 'flex' : 'none';
             moreBtn.setAttribute('aria-expanded', 'false');
         }
-        if (!mobileLayout.showMore) {
-            document.getElementById('mobile-more-drawer')?.classList.add('hidden');
-        }
+        document.getElementById('mobile-more-drawer')?.classList.add('hidden');
     },
 
     // === 頁面說明 Modal ===

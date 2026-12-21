@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getMobileNavigationLayout } from '../src/mobile-navigation.js';
+import { getMobileNavigationLayout, memberNavigation } from '../src/mobile-navigation.js';
 
 const priorityIds = ['overview', 'duty', 'accounting', 'logs', 'instruments'];
 
@@ -34,4 +34,13 @@ test('重複的頁面不會佔用兩個手機導覽位置', () => {
 
     assert.deepEqual(layout.directIds, ['overview', 'duty']);
     assert.equal(layout.showMore, false);
+});
+
+test('一般成員底欄顯示四頁與其他選單', () => {
+    const layout = getMobileNavigationLayout(
+        ['overview','logs','members','duty','servers','instruments'], {priorityIds:memberNavigation}
+    );
+    assert.deepEqual(layout.directIds, ['overview','duty','servers','members']);
+    assert.deepEqual(layout.overflowIds, ['logs','instruments']);
+    assert.equal(layout.showMore, true);
 });

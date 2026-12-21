@@ -57,7 +57,6 @@ const app = {
     realtimeUnsubscribers: new Map(),
     realtimeTokens: new Map(),
     deferredStops: new Map(),
-    weekDetails: new Set(),
     activePage: 'welcome',
     realtimeLoadState: {},
     realtimeProfile: 'Anonymous',
@@ -243,7 +242,6 @@ const app = {
         this.serverIdentity = this._approvedState;
         this.activePage = tabId;
         if (tabId !== 'members') this.migrationOpen = false;
-        if (tabId !== 'overview') this.weekDetails.clear();
         if (this.approvedAccessEnabled) this.syncRealtimeListeners(this.currentRole);
 
         document.querySelectorAll('.page-section').forEach(s => s.classList.remove('active'));
@@ -392,9 +390,9 @@ const app = {
             Admin: ['members', 'instruments', 'logs', 'inventory', 'duty_records', 'accounting', 'routines', 'bulletins', 'projects', 'employments']
         };
         const changed = this.realtimeProfile !== profile;
-        if (changed) { this.weekDetails.clear(); this.migrationOpen = false; }
+        if (changed) this.migrationOpen = false;
         const allowed = this.approvedAccessEnabled
-            ? readPlan(profile, this.activePage, {week: this.weekDetails, migration: this.migrationOpen,
+            ? readPlan(profile, this.activePage, {migration: this.migrationOpen,
                 invited: this.assistanceRows().some(r=>r.status==='pending' && r.to_student===this.currentMember?.Student_ID && r.week===this._getDutyWeekId())})
             : new Set(allowedByProfile[profile] || []);
         const config = this.getRealtimeConfig();
@@ -615,7 +613,7 @@ document.addEventListener('keydown', (e) => {
         document.querySelectorAll('.modal:not(.hidden)').forEach(m => app.closeModal(m.id));
         // 也關閉手機更多選單
         const drawer = document.getElementById('mobile-more-drawer');
-        if (drawer && !drawer.classList.contains('hidden')) drawer.classList.add('hidden');
+        if (drawer && !drawer.classList.contains('hidden')) app.toggleMobileMore();
     }
 
     if (e.key === 'Tab') {

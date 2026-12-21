@@ -237,6 +237,7 @@ export function mountServerAccounts(panel,state,host){
                 item.append(person,actions);
             }
             body.append(item);
+            if(state.preview) continue;
             const ask=(command,label,primary=false)=>tools.append(button(label,()=>confirm(row,command,label),primary));
             if(row.phase==='review')item.append(el('p','請由管理員核對主機上的帳號與執行紀錄。','ma-help'));
             if(admin){

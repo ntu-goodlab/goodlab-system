@@ -71,3 +71,14 @@ test('儀器主檔已刪除時仍保留維修紀錄原識別碼', () => {
         { value: 'INST_DELETED', label: 'INST_DELETED（舊資料）' }
     ]);
 });
+
+test('compact reporter labels disambiguate people without changing saved IDs', () => {
+    const rows = [
+        {Name_Ch:'林同學',Student_ID:'a',Status:'Active'},
+        {Name_Ch:'陳同學',Student_ID:'b',Status:'Active'},
+        {Name_Ch:'陳同學',Student_ID:'c',Status:'Active'}
+    ];
+    assert.deepEqual(buildMemberSelectItems(rows, '', {showStudentId:'duplicates'}), [
+        {label:'林同學',value:'a'}, {label:'陳同學 (b)',value:'b'}, {label:'陳同學 (c)',value:'c'}
+    ]);
+});

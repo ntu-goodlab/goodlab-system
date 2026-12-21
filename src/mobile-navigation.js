@@ -1,3 +1,5 @@
+export const memberNavigation = ['overview', 'duty', 'servers', 'members'];
+
 /**
  * 將帳號可使用的頁面分配到手機底部導覽與「更多」抽屜。
  * 五個以內全部顯示；超過五個時保留四個主要入口，剩餘功能收進抽屜。

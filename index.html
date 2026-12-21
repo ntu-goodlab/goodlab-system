@@ -47,6 +47,7 @@
                 </div>
                 <div id="auth-zone" class="auth-zone">
                     <div id="user-info" class="user-info" aria-live="polite"></div>
+                    <button type="button" id="member-view" class="btn btn-secondary hidden" aria-pressed="false" onclick="app.toggleMemberView()"><i class="ph ph-eye" aria-hidden="true"></i><span>成員視角</span></button>
                     <button id="btn-help" class="btn btn-secondary help-button" onclick="app.openHelpModal()" aria-label="開啟使用說明">
                         <i class="ph ph-question" aria-hidden="true"></i><span class="help-button-label">使用說明</span>
                     </button>
@@ -55,8 +56,8 @@
                         <i class="ph ph-google-logo" aria-hidden="true"></i> Google 登入
                     </button>
                     
-                    <button id="btn-logout" class="btn btn-secondary hidden" onclick="app.logout()">
-                        <i class="ph ph-sign-out" aria-hidden="true"></i> 系統登出
+                    <button aria-label="系統登出" id="btn-logout" class="btn btn-secondary hidden" onclick="app.logout()">
+                        <i class="ph ph-sign-out" aria-hidden="true"></i><span>系統登出</span>
                     </button>
                 </div>
             </header>
@@ -345,10 +346,10 @@
             <button class="mobile-nav-item" data-nav-tab="accounting" onclick="app.switchTab('accounting')"><i class="ph ph-currency-circle-dollar" aria-hidden="true"></i> <span>報帳</span></button>
             <button class="mobile-nav-item" data-nav-tab="logs" onclick="app.switchTab('logs')"><i class="ph ph-wrench" aria-hidden="true"></i> <span>維修</span></button>
             <button class="mobile-nav-item" data-nav-tab="instruments" onclick="app.switchTab('instruments')"><i class="ph ph-microscope" aria-hidden="true"></i> <span>儀器</span></button>
-            <button class="mobile-nav-item" data-nav-tab="members" onclick="app.switchTab('members')"><i class="ph ph-users" aria-hidden="true"></i> <span>成員</span></button>
+            <button class="mobile-nav-item" style="display:none" data-nav-tab="servers" onclick="app.switchTab('servers')"><i class="ph ph-hard-drives" aria-hidden="true"></i> <span>伺服器</span></button>
+            <button class="mobile-nav-item" data-nav-tab="members" onclick="app.switchTab('members')"><i class="ph ph-users" aria-hidden="true"></i> <span>實驗室成員</span></button>
             <button class="mobile-nav-item" data-nav-tab="routine" onclick="app.switchTab('routine')"><i class="ph ph-calendar-dots" aria-hidden="true"></i> <span>行事</span></button>
             <button class="mobile-nav-item" data-nav-tab="employment" onclick="app.switchTab('employment')"><i class="ph ph-graduation-cap" aria-hidden="true"></i> <span>聘僱</span></button>
-            <button class="mobile-nav-item" style="display:none" data-nav-tab="servers" onclick="app.switchTab('servers')"><i class="ph ph-hard-drives" aria-hidden="true"></i> <span>伺服器</span></button>
             <button class="mobile-nav-item" id="mobile-more-btn" onclick="app.toggleMobileMore()" aria-expanded="false" aria-controls="mobile-more-drawer"><i class="ph ph-dots-three-outline" aria-hidden="true"></i> <span>其他</span></button>
         </nav>
 
@@ -548,14 +549,26 @@
                     <div class="form-group"><label for="Log_Location_Filter">區域篩選</label><select id="Log_Location_Filter" onchange="app.filterLogInstruments()"></select></div>
                     <div class="form-group"><label for="Log_Instrument_ID">故障儀器</label><select id="Log_Instrument_ID"></select></div>
                 </div>
-                <div class="form-group"><label for="Log_Use_State">維修期間能否使用儀器？</label>
-                    <select id="Log_Use_State"><option value="unknown">待確認，使用前先詢問負責人</option><option value="available">可使用</option><option value="limited">限制使用</option><option value="stopped">暫停使用</option></select>
-                    <small>結案後解除本案限制，其他未結案的限制仍然有效。</small></div>
-                <div class="form-group"><label for="Problem_Desc">問題描述</label><textarea id="Problem_Desc" rows="3" maxlength="2000"></textarea></div>
-                <div class="form-group log-priority">
-                    <input type="hidden" id="Urgency">
-                    <button type="button" id="urgent-toggle" onclick="app.toggleLogUrgency()" aria-pressed="false">標記急件</button>
-                    <span id="urgency-label"></span>
+                <div class="form-group log-usage">
+                    <label id="usage-title">維修期間的使用狀態</label>
+                    <input type="hidden" id="Log_Use_State" value="unknown">
+                    <div class="usage-options" role="group" aria-labelledby="usage-title">
+                        <button type="button" data-use="available" aria-pressed="false">可使用</button>
+                        <button type="button" data-use="limited" aria-pressed="false">限制使用</button>
+                        <button type="button" data-use="stopped" aria-pressed="false">暫停使用</button>
+                    </div>
+                    <small id="usage-hint" aria-live="polite"></small>
+                </div>
+                <div class="form-group">
+                    <div class="log-problem-heading">
+                        <label for="Problem_Desc">問題描述</label>
+                        <input type="hidden" id="Urgency">
+                        <button type="button" id="urgent-toggle" onclick="app.toggleLogUrgency()" aria-pressed="false">
+                            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 18V3h12l-3 4 3 4H4"/></svg>
+                            急件<span aria-hidden="true"></span>
+                        </button>
+                    </div>
+                    <textarea id="Problem_Desc" rows="3" maxlength="2000"></textarea>
                 </div>
                 <div class="log-pair">
                     <div class="form-group"><label for="Date_Reported">回報日期</label><input type="date" id="Date_Reported"></div>

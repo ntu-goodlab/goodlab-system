@@ -423,7 +423,7 @@ export const dutyModule = {
         const weekId = this._getDutyWeekId();
         const isCurrentDuty = this.currentMember && this.currentMember.Student_ID === assignedTo;
         const isAdmin = this.currentRole === 'Admin';
-        const canEdit = isCurrentDuty || isAdmin;
+        const canEdit = !this.memberPreview && (isCurrentDuty || isAdmin);
         const submitted = Boolean(record && record.submitted);
 
         // 計算下週值日生；若 Admin 已預先指定，優先顯示指定結果
@@ -571,13 +571,21 @@ export const dutyModule = {
         if (canEdit && !submitted) {
             const cleaning = cleaningTasks.filter(item => !record?.cleaning?.[item.id]);
             const supplies = DUTY_SUPPLY_ITEMS.filter(item => !isDutySupplyReadyForSubmit(record?.supplies?.[item.id]));
-            const missing = [...cleaning, ...supplies].map(item => item.name);
-            progress = missing.length ? `<div class="duty-jumps"><strong>待完成</strong>
-                ${[...cleaning, ...supplies].map(item => `<button type="button" class="btn btn-secondary btn-sm" data-jump="task-${item.id}">${escapeDutyHtml(item.name)}${record?.supplies?.[item.id] === 'needs_order' ? ' · 待叫貨' : ''}</button>`).join('')}</div>` :
+            const remaining = cleaning.length + supplies.length;
+            const total = cleaningTasks.length + DUTY_SUPPLY_ITEMS.length;
+            const jump = (items, label) => items.length
+                ? `<button type="button" class="btn btn-secondary btn-sm" data-jump="task-${items[0].id}">${label}剩 ${items.length} 項<i class="ph ph-caret-down" aria-hidden="true"></i></button>`
+                : '';
+            progress = remaining ? `<div class="duty-jumps">
+                <div class="duty-progress"><strong>已完成 ${total - remaining} / ${total} 項</strong>
+                    <progress aria-label="本週完成進度" max="${total}" value="${total - remaining}"></progress>
+                </div>
+                ${jump(cleaning, '清潔')}${jump(supplies, '耗材')}
+            </div>` :
                 '<div class="duty-jumps"><button type="button" class="btn btn-primary" data-jump="btn-submit-duty">已完成清單，前往提交</button></div>';
-            submitBtnHtml = `<section class="duty-completion" aria-label="提交本週工作"><div><strong>${missing.length ? '完成清單後再提交' : '本週工作已備妥'}</strong><p id="duty-submit-summary" class="duty-submit-summary" role="status">${missing.length
-                ? `還有 ${missing.length} 項待完成：${missing.map(escapeDutyHtml).join('、')}`
-                : '提交後會封存本週紀錄。'}</p></div><button type="button" class="btn btn-primary" id="btn-submit-duty" onclick="app.submitDuty()" aria-describedby="duty-submit-summary" ${missing.length ? 'disabled' : ''}>
+            submitBtnHtml = `<section class="duty-completion" aria-label="提交本週工作"><div><strong>${remaining ? '完成清單後再提交' : '本週工作已備妥'}</strong><p id="duty-submit-summary" class="duty-submit-summary" role="status">${remaining
+                ? `還有 ${remaining} 項待完成`
+                : '提交後會封存本週紀錄。'}</p></div><button type="button" class="btn btn-primary" id="btn-submit-duty" onclick="app.submitDuty()" aria-describedby="duty-submit-summary" ${remaining ? 'disabled' : ''}>
                 <i class="ph ph-check-circle" aria-hidden="true"></i> 提交本週工作
             </button></section>`;
         } else if (submitted) {
@@ -675,7 +683,7 @@ export const dutyModule = {
             this.updateDutyNoteCount(restoredNote.value);
         }
         // 自動建立紀錄
-        if (!record && assignedTo && (isAdmin || isCurrentDuty)) {
+        if (!this.memberPreview && !record && assignedTo && (isAdmin || isCurrentDuty)) {
             this._ensureWeekRecord(assignedTo).catch(error => {
                 this.showNotification('建立本週值日清單失敗：' + error.message, 'error');
             });
