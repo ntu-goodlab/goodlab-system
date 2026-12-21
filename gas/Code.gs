@@ -1,8 +1,9 @@
 /**
  * GOODLAB 排程寄信（Google Apps Script）
  *
- * 2026-12-13 核准帳號版
+ * 2026-12-21 核准帳號版
  * 僅處理固定排程：
+ * - 每日 08 時起每小時：寄送當日與 7 天後尚未通知的行事
  * - 每週四：值日工作未完成提醒（含未完成順延）
  * - 每週一：Admin 週報（含順延狀態）
  * - 值日完成通知依週次去重，pending 標記需核對寄件備份後處理。
@@ -11,6 +12,7 @@
  */
 
 const TIME_ZONE = 'Asia/Taipei';
+const MANAGED_HANDLERS = ['checkDutyReminder', 'checkDutyCompletionNotification', 'checkWeeklyAdminReport', 'checkRoutineReminders'];
 const FIRESTORE_PAGE_SIZE = 300;
 const MAX_EMAIL_LIST_ITEMS = 20;
 const DUTY_COMPLETION_SENT_PREFIX = 'DUTY_COMPLETION_SENT_';
@@ -219,10 +221,10 @@ function buildDutyReminderMessage_(person, weekId, recipient, isPreview, record)
         + siteLinkHtml_('前往值日生清單', 'duty')
         + siteUrlTextHtml_('duty')
         + '<div style="margin-top:22px;padding:16px;background:#f1f5f9;border:1px solid #dce3ec;border-radius:10px;">'
-        + '<strong style="display:block;margin-bottom:6px;">首次登入注意事項</strong>'
+        + '<strong style="display:block;margin-bottom:6px;">首次登入注意事項（需管理員核准）</strong>'
         + '<ol style="margin:0;padding-left:20px;">'
         + '<li>點選右上角「Google 登入」，請使用自己的 Google 帳號，不要使用共用帳號。</li>'
-        + '<li>首次登入會要求輸入學號；該學號須已由 Admin 建立，完成後即會綁定此 Google 帳號。</li>'
+        + '<li>首次登入請輸入學號送出申請，等待管理員核對 Google 帳號並核准。</li>'
         + '<li>完成綁定後，從選單進入「值日生工作」即可清點與提交；若無法綁定，請聯絡 Admin。</li>'
         + '</ol></div>'
     )
@@ -231,19 +233,20 @@ function buildDutyReminderMessage_(person, weekId, recipient, isPreview, record)
 
 function checkDutyCompletionNotification() {
   runJob_('DUTY_COMPLETION', function () {
-    const members = fetchCollection_('members');
-    const dutyRecords = fetchCollection_('duty_records');
     const thisWeek = mondayDateKey_(new Date());
     const candidateWeekIds = [shiftDateKey_(thisWeek, -7), thisWeek];
     const properties = PropertiesService.getScriptProperties();
-    const pendingRecords = dutyRecords
-      .filter(function (record) {
-        if (!record.submitted || candidateWeekIds.indexOf(record._id) === -1) return false;
-        const sent = properties.getProperty(dutyCompletionPropertyKey_(record._id));
-        if (sent && sent.indexOf('pending:') === 0) console.warn('請先核對寄件備份及值日通知標記 ' + dutyCompletionPropertyKey_(record._id));
-        return !sent;
-      })
-      .sort(function (a, b) { return String(a._id).localeCompare(String(b._id)); });
+    // 每 15 分鐘只查尚未寄送的週次，已標記的週次不讀 Firestore。
+    const checkedWeeks = candidateWeekIds.filter(function (weekId) {
+      const key = dutyCompletionPropertyKey_(weekId);
+      const sent = properties.getProperty(key);
+      if (sent && sent.indexOf('pending:') === 0) console.warn('請先核對寄件備份及值日通知標記 ' + key);
+      return !sent;
+    });
+    const dutyRecords = checkedWeeks.map(fetchDutyWeek_).filter(Boolean);
+    const pendingRecords = dutyRecords.filter(function (record) {
+      return record.submitted === true;
+    });
 
     if (!pendingRecords.length) {
       console.log('目前沒有尚未寄送的值日完成通知。');
@@ -252,10 +255,19 @@ function checkDutyCompletionNotification() {
 
     const senderEmail = Session.getEffectiveUser().getEmail();
     if (!senderEmail) throw new Error('無法取得目前 GAS 帳號 Email。');
-    const studentEmails = getActiveStudentEmails_(approvedRecipients_(members, fetchCollection_('member_access')))
+    const members = fetchCollection_('members');
+    const studentEmails = dutyCompletionEmails_(members, fetchCollection_('member_access'))
       .filter(function (email) { return email.toLowerCase() !== senderEmail.toLowerCase(); });
     if (!studentEmails.length) throw new Error('找不到 Active 在學成員的有效 Email。');
 
+    // 查下一週的實際排班，保留已指定代班或順延的結果。
+    pendingRecords.forEach(function (record) {
+      const nextId = shiftDateKey_(record._id, 7);
+      if (checkedWeeks.indexOf(nextId) === -1) {
+        const next = fetchDutyWeek_(nextId);
+        if (next) dutyRecords.push(next);
+      }
+    });
     pendingRecords.forEach(function (record) {
       const key = dutyCompletionPropertyKey_(record._id);
       properties.setProperty(key, 'pending:' + new Date().toISOString());
@@ -415,10 +427,134 @@ function checkWeeklyAdminReport() {
   });
 }
 
+// 只讀今天與 7 天後的行事。公告、固定 Meeting 和備註都不在查詢範圍內。
+function fetchReminderRoutines_(today) {
+  const url = 'https://firestore.googleapis.com/v1/projects/'
+    + encodeURIComponent(getRequiredProperty_(PROPERTY_KEYS.projectId))
+    + '/databases/(default)/documents:runQuery';
+  const query = {
+    from: [{ collectionId: 'routines' }],
+    select: { fields: ['name', 'next_due', 'completed', 'visible_to_users', 'description']
+      .map(function (fieldPath) { return { fieldPath: fieldPath }; }) },
+    where: { fieldFilter: {
+      field: { fieldPath: 'next_due' }, op: 'IN',
+      value: { arrayValue: { values: [{ stringValue: today }, { stringValue: shiftDateKey_(today, 7) }] } }
+    } }
+  };
+  const response = UrlFetchApp.fetch(url, {
+    method: 'post', contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+    payload: JSON.stringify({ structuredQuery: query }), muteHttpExceptions: true
+  });
+  const status = response.getResponseCode();
+  if (status !== 200) throw new Error('讀取行事提醒失敗（HTTP ' + status + '）');
+  return JSON.parse(response.getContentText()).filter(function (row) { return row.document; })
+    .map(function (row) { return parseFirestoreDocument_(row.document); });
+}
+
+function buildRoutineReminder_(items, today, address, admin) {
+  const rows = items.map(function (item) {
+    const when = item.next_due === today ? '今天' : '7 天後';
+    const scope = item.visible_to_users === true ? '' : ' · 僅管理員';
+    return '<li style="margin-bottom:14px"><strong>' + when + ' · ' + escapeHtml_(item.next_due)
+      + scope + '</strong><br>' + escapeHtml_(item.name || '未命名行事')
+      + (item.description ? '<br>' + escapeHtml_(item.description).replace(/\r?\n/g, '<br>') : '') + '</li>';
+  });
+  return {
+    to: address,
+    subject: '【GOODLAB 行事提醒】' + today + ' · ' + items.length + ' 項',
+    htmlBody: emailLayout_('實驗室行事提醒', '<ul>' + rows.join('') + '</ul>'
+      + siteLinkHtml_('查看行事', admin ? 'routine' : 'overview'))
+  };
+}
+
+function checkRoutineReminders() {
+  const now = new Date();
+  if (Number(Utilities.formatDate(now, TIME_ZONE, 'HH:mm').slice(0, 2)) < 8) return;
+  runJob_('ROUTINE_REMINDERS', function () { sendRoutineRemindersForDay_(dateKey_(now)); });
+}
+
+function sendRoutineRemindersForDay_(today) {
+  const props = PropertiesService.getScriptProperties();
+  const prefix = 'ROUTINE_REMINDER_';
+  const archiveBefore = shiftDateKey_(today, -14);
+  const state = props.getProperties();
+  Object.keys(state).forEach(function (key) {
+    if (key.indexOf(prefix) === 0 && state[key] === 'sent'
+        && key.slice(prefix.length, prefix.length + 10) < archiveBefore) props.deleteProperty(key);
+  });
+  const next = shiftDateKey_(today, 7);
+  const candidates = fetchReminderRoutines_(today).filter(function (r) {
+    return r._id && !r.completed && (r.next_due === today || r.next_due === next);
+  }).sort(function (a, b) { return a.next_due.localeCompare(b.next_due); });
+  const jobs = candidates.map(function (item) {
+    const key = prefix + today + '_' + item.next_due + '_' + item._id;
+    if (state[key] === 'sent') return null;
+    return { item: item, key: key, recipients: JSON.parse(state[key] || '{}') };
+  }).filter(Boolean);
+  if (!jobs.length) return;
+
+  const approved = approvedRecipients_(fetchCollection_('members'), fetchCollection_('member_access'));
+  const recipients = new Map();
+  approved.forEach(function (member) {
+    const address = member.Email.trim().toLowerCase();
+    if (/[;,<>]/.test(address) || recipients.has(address)) throw new Error('行事提醒的核准信箱格式錯誤或重複，請核對名冊。');
+    recipients.set(address, member);
+  });
+  if (!approved.some(function (m) { return m.Role === 'Admin'; })) throw new Error('找不到已核准的管理員，請核對名冊。');
+
+  // 每位收件人一封，只含本人當次可見且尚未寄送的行事。失敗時保留不確定的標記。
+  let failures = 0;
+  recipients.forEach(function (member, address) {
+    const admin = member.Role === 'Admin';
+    const uid = 'uid:' + member.Google_UID;
+    const batch = jobs.filter(function (job) {
+      return (admin || job.item.visible_to_users === true) && !job.recipients[uid];
+    });
+    if (!batch.length) return;
+    const message = buildRoutineReminder_(batch.map(function (job) { return job.item; }), today, address, admin);
+    if (MailApp.getRemainingDailyQuota() < 1) throw new Error('行事提醒寄信配額不足。');
+    function mark(value) {
+      const changes = {};
+      batch.forEach(function (job) {
+        job.recipients[uid] = value;
+        changes[job.key] = JSON.stringify(job.recipients);
+      });
+      props.setProperties(changes);
+    }
+    mark('pending');
+    try {
+      sendEmail_(message);
+    } catch (error) {
+      failures += 1;
+      console.error('行事提醒寄送未確認，請核對寄件備份及 pending 標記。');
+      return;
+    }
+    mark('sent');
+  });
+  const uncertain = jobs.filter(function (job) {
+    return Object.keys(job.recipients).some(function (uid) { return job.recipients[uid] === 'pending'; });
+  });
+  jobs.forEach(function (job) {
+    if (uncertain.indexOf(job) === -1) props.setProperty(job.key, 'sent');
+  });
+  if (uncertain.length || failures) throw new Error('行事提醒有未確認的寄送，請核對 ' + prefix + today + ' 的 pending 標記。');
+  console.log('已處理 ' + jobs.length + ' 項行事提醒。');
+}
+
+// 專供更新既有專案，不影響週報、週四及值日完成通知的觸發器。
+function installRoutineReminderTrigger() {
+  const existing = ScriptApp.getProjectTriggers().filter(function (t) {
+    return t.getHandlerFunction() === 'checkRoutineReminders';
+  });
+  if (existing.length > 1) throw new Error('行事提醒觸發器重複，請先檢查。');
+  if (existing.length === 1) return;
+  ScriptApp.newTrigger('checkRoutineReminders').timeBased().everyHours(1).create();
+}
+
 function installTriggers() {
-  const managedHandlers = ['checkDutyReminder', 'checkDutyCompletionNotification', 'checkWeeklyAdminReport'];
   ScriptApp.getProjectTriggers().forEach(function (trigger) {
-    if (managedHandlers.indexOf(trigger.getHandlerFunction()) !== -1) {
+    if (MANAGED_HANDLERS.indexOf(trigger.getHandlerFunction()) !== -1) {
       ScriptApp.deleteTrigger(trigger);
     }
   });
@@ -442,13 +578,13 @@ function installTriggers() {
     .everyMinutes(15)
     .create();
 
-  console.log('已建立週四值日提醒、每 15 分鐘值日完成通知與週一 Admin 週報觸發器。');
+  installRoutineReminderTrigger();
+  console.log('已建立行事提醒、週四值日提醒、值日完成通知與週一週報觸發器。');
 }
 
 function removeManagedTriggers() {
-  const managedHandlers = ['checkDutyReminder', 'checkDutyCompletionNotification', 'checkWeeklyAdminReport'];
   ScriptApp.getProjectTriggers().forEach(function (trigger) {
-    if (managedHandlers.indexOf(trigger.getHandlerFunction()) !== -1) {
+    if (MANAGED_HANDLERS.indexOf(trigger.getHandlerFunction()) !== -1) {
       ScriptApp.deleteTrigger(trigger);
     }
   });
@@ -461,9 +597,11 @@ function showAutomationStatus() {
     projectConfigured: Boolean(properties[PROPERTY_KEYS.projectId]),
     siteUrlConfigured: Boolean(properties[PROPERTY_KEYS.siteUrl]),
     remainingDailyQuota: MailApp.getRemainingDailyQuota(),
+    lastSuccessRoutineReminders: properties.LAST_SUCCESS_ROUTINE_REMINDERS || null,
     lastSuccessDutyReminder: properties.LAST_SUCCESS_DUTY_REMINDER || null,
     lastSuccessDutyCompletion: properties.LAST_SUCCESS_DUTY_COMPLETION || null,
     lastSuccessWeeklyReport: properties.LAST_SUCCESS_WEEKLY_ADMIN_REPORT || null,
+    lastErrorRoutineReminders: properties.LAST_ERROR_ROUTINE_REMINDERS || null,
     lastErrorDutyReminder: properties.LAST_ERROR_DUTY_REMINDER || null,
     lastErrorDutyCompletion: properties.LAST_ERROR_DUTY_COMPLETION || null,
     lastErrorWeeklyReport: properties.LAST_ERROR_WEEKLY_ADMIN_REPORT || null,
@@ -479,7 +617,7 @@ function showAutomationStatus() {
  */
 function verifyLaunchReadiness() {
   const properties = PropertiesService.getScriptProperties().getProperties();
-  const expectedHandlers = ['checkDutyReminder', 'checkDutyCompletionNotification', 'checkWeeklyAdminReport'];
+  const expectedHandlers = MANAGED_HANDLERS;
   const installedHandlers = ScriptApp.getProjectTriggers().map(function (trigger) {
     return trigger.getHandlerFunction();
   });
@@ -491,7 +629,9 @@ function verifyLaunchReadiness() {
   });
   const members = fetchCollection_('members');
   const dutyRoster = getDutyRoster_(members);
-  const approved = approvedRecipients_(members, fetchCollection_('member_access'));
+  const entries = fetchCollection_('member_access');
+  const approved = approvedRecipients_(members, entries);
+  const completion = dutyCompletionEmails_(members, entries);
   const dutyRosterWithoutEmail = dutyRoster
     .filter(function (member) { return !approved.some(function (m) { return m.Student_ID === member.Student_ID; }); })
     .map(function (member) { return member.Student_ID; });
@@ -511,13 +651,17 @@ function verifyLaunchReadiness() {
   if (!activeAdminEmails.length) problems.push('沒有可收週報的 Active Admin Email');
   if (!dutyRoster.length) problems.push('目前沒有可輪值的 Active Master 成員');
   if (dutyRosterWithoutEmail.length) problems.push('值日名單缺少 Email：' + dutyRosterWithoutEmail.join(', '));
-  if (remainingQuota < 10) problems.push('今日剩餘寄信配額不足 10 封');
+  if (!completion.length) problems.push('沒有已核准的值日完成通知收件人');
+  if (remainingQuota < Math.max(10, completion.length + 1, approved.length)) problems.push('今日剩餘寄信配額不足');
 
   const report = {
     status: problems.length ? 'NOT_READY' : 'READY',
     siteUrl: siteUrl || null,
     remainingDailyQuota: remainingQuota,
+    publicRoutineRecipients: approved.length,
     activeAdminRecipients: activeAdminEmails.length,
+    completionRecipients: completion.length,
+    completionNtuAddresses: completion.filter(function (address) { return /@ntu\.edu\.tw$/i.test(address); }).length,
     dutyRosterMembers: dutyRoster.length,
     installedHandlers: installedHandlers,
     problems: problems
@@ -783,6 +927,22 @@ function calculateAccountingBalances_(accounting) {
   };
 }
 
+function fetchDutyWeek_(weekId) {
+  const projectId = getRequiredProperty_(PROPERTY_KEYS.projectId);
+  const url = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(projectId)
+    + '/databases/(default)/documents/duty_records/' + encodeURIComponent(weekId);
+  const response = UrlFetchApp.fetch(url, {
+    method: 'get',
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+    muteHttpExceptions: true
+  });
+  const status = response.getResponseCode();
+  if (status === 404) return null; // 尚未建立該週清單。
+  if (status === 429) throw new Error('讀取 Firestore duty_records/' + weekId + ' 失敗（HTTP 429），請核對配額。');
+  if (status !== 200) throw new Error('讀取 Firestore duty_records/' + weekId + ' 失敗（HTTP ' + status + '）');
+  return parseFirestoreDocument_(JSON.parse(response.getContentText()));
+}
+
 function fetchCollection_(collectionName) {
   const projectId = getRequiredProperty_(PROPERTY_KEYS.projectId);
   const token = ScriptApp.getOAuthToken();
@@ -812,14 +972,16 @@ function fetchCollection_(collectionName) {
     pageToken = payload.nextPageToken || '';
   } while (pageToken);
 
-  return documents.map(function (document) {
-    const data = {};
-    Object.keys(document.fields || {}).forEach(function (key) {
-      data[key] = parseFirestoreValue_(document.fields[key]);
-    });
-    data._id = document.name.split('/').pop();
-    return data;
+  return documents.map(parseFirestoreDocument_);
+}
+
+function parseFirestoreDocument_(document) {
+  const data = {};
+  Object.keys(document.fields || {}).forEach(function (key) {
+    data[key] = parseFirestoreValue_(document.fields[key]);
   });
+  data._id = document.name.split('/').pop();
+  return data;
 }
 
 function parseFirestoreValue_(valueObject) {
@@ -950,14 +1112,25 @@ function getRequiredProperty_(key) {
   return value;
 }
 
-function approvedRecipients_(members, entries) {
+function approvedRecipients_(members, entries, selectAddress) {
   const access = new Map(entries.map(function (a) { return [a._id, a]; }));
   return members.filter(function (m) {
     const a = access.get(m.Google_UID);
     return m.Google_UID && a && m.Status === 'Active' && (m.Role === 'User' || m.Role === 'Admin')
       && a.student_id === m.Student_ID && (!m._id || m._id === m.Student_ID)
       && a.role === m.Role && a.email === m.Google_Email && isEmail_(a.email);
-  }).map(function (m) { return Object.assign({}, m, { Email: m.Google_Email }); });
+  }).map(function (m) { return Object.assign({}, m, { Email: selectAddress ? selectAddress(m) : m.Google_Email }); });
+}
+
+// 寄送資格仍由核准的 Google 帳號決定，只有完成通知優先使用名冊中的本人台大信箱。
+function dutyCompletionEmails_(members, entries) {
+  const recipients = approvedRecipients_(members, entries, function (member) {
+    const email = String(member.Email || '').trim().toLowerCase();
+    const id = String(member.Student_ID || '').trim().toLowerCase();
+    return /^[a-z][a-z0-9]{8}$/.test(id) && email === id + '@ntu.edu.tw'
+      ? email : member.Google_Email.trim().toLowerCase();
+  });
+  return getActiveStudentEmails_(recipients);
 }
 
 function getActiveStudentEmails_(members) {

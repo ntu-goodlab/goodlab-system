@@ -10,30 +10,9 @@ import { db, doc, setDoc, deleteDoc } from './firebase.js';
 import { DUTY_CLEANING_TASKS, DUTY_SUPPLY_ITEMS } from './constants.js';
 import { formatDutyHistoryRange } from './duty-history.js';
 import { isDutySupplyReadyForSubmit } from './duty-supplies.js';
-import { captureFormDrafts, restoreFormDrafts } from './form-draft.js';
-
-const escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, character => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;'
-})[character]);
-
-const safeUrl = value => {
-    const url = String(value || '').trim();
-    return /^https?:\/\//i.test(url) ? escapeHtml(url) : '';
-};
-
-const localDateString = (date = new Date()) => {
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const day = String(date.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-};
-
-const displayDate = value => {
-    if (!value) return '';
-    const date = new Date(`${value}T00:00:00`);
-    if (Number.isNaN(date.getTime())) return escapeHtml(value);
-    return date.toLocaleDateString('zh-TW', { year: 'numeric', month: 'numeric', day: 'numeric' });
-};
+import { escapeHtml } from './utils.js';
+import { boardToday, noticeDate } from './overview-board.js';
+import { renderBoard, publicationSwitch, isPublished } from './board-ui.js';
 
 const formatMoney = value => {
     const amount = Number(value) || 0;
@@ -45,18 +24,6 @@ export const dashboardModule = {
     overviewEditorOpen: false,
     overviewMeetingEditorOpen: false,
     overviewNoticeEditId: null,
-
-    _getVisibleBulletins: function() {
-        const today = localDateString();
-        return [...(this.data.bulletins || [])]
-            .filter(item => item.published === true && (!item.expires_on || item.expires_on >= today))
-            .sort((a, b) => {
-                if (a.kind !== b.kind) return a.kind === 'meeting' ? -1 : 1;
-                if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-                if (a.priority !== b.priority) return a.priority === 'important' ? -1 : 1;
-                return String(b.updated_at || '').localeCompare(String(a.updated_at || ''));
-            });
-    },
 
     _getLatestDutyHandoff: function() {
         return [...this.data.duty_records]
@@ -155,81 +122,6 @@ export const dashboardModule = {
             <div class="overview-panel-header"><div><h3 id="overview-task-heading">待處理事項</h3><p>需要成員確認或操作的項目</p></div></div>
             <div class="overview-task-list">${rows}</div>
         </section>`;
-    },
-
-    _renderBulletins: function(isAdmin) {
-        const visibleBulletins = this._getVisibleBulletins();
-        const source = isAdmin && this.showAllNotices ? [...(this.data.bulletins || [])] : visibleBulletins;
-        const meeting = source.find(item => item._id === 'meeting' || item.kind === 'meeting')
-            || (isAdmin && this.showAllNotices ? { _id: 'meeting', kind: 'meeting', title: '本學期 Meeting', published: false } : null);
-        const notices = source
-            .filter(item => item.kind !== 'meeting' && item._id !== 'meeting')
-            .sort((a, b) => {
-                if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-                if (a.priority !== b.priority) return a.priority === 'important' ? -1 : 1;
-                return String(b.updated_at || '').localeCompare(String(a.updated_at || ''));
-            });
-        const today = localDateString();
-
-        const meetingStatus = isAdmin && meeting?.published === false
-            ? '<span class="status-badge">未顯示</span>'
-            : '<span class="status-badge status-badge-info">固定資訊</span>';
-        const meetingHtml = meeting ? `<article class="overview-meeting">
-            <span class="overview-bulletin-icon"><i class="ph ph-calendar-dots" aria-hidden="true"></i></span>
-            <div class="overview-bulletin-copy">
-                <div class="overview-bulletin-title"><strong>${escapeHtml(meeting.title || '本學期 Meeting')}</strong>${meetingStatus}</div>
-                <div class="overview-meeting-meta">
-                    ${meeting.schedule ? `<span><i class="ph ph-clock" aria-hidden="true"></i>${escapeHtml(meeting.schedule)}</span>` : ''}
-                    ${meeting.location ? `<span><i class="ph ph-map-pin" aria-hidden="true"></i>${escapeHtml(meeting.location)}</span>` : ''}
-                </div>
-                ${meeting.content ? `<p>${escapeHtml(meeting.content).replace(/\n/g, '<br>')}</p>` : ''}
-                ${safeUrl(meeting.link_url) ? `<a class="overview-inline-link" href="${safeUrl(meeting.link_url)}" target="_blank" rel="noopener noreferrer"><i class="ph ph-arrow-square-out" aria-hidden="true"></i>${escapeHtml(meeting.link_label || '開啟 Meeting 連結')}</a>` : ''}
-            </div>
-            ${isAdmin ? '<div class="overview-bulletin-actions"><button type="button" class="btn btn-secondary btn-sm" onclick="app.editMeetingInfo()"><i class="ph ph-pencil-simple" aria-hidden="true"></i>編輯 Meeting</button></div>' : ''}
-        </article>` : '';
-
-        const noticeHtml = notices.map(item => {
-            const visibilityBadges = isAdmin
-                ? `${item.published === false ? '<span class="status-badge">未發布</span>' : ''}${item.expires_on && item.expires_on < today ? '<span class="status-badge">已下架</span>' : ''}`
-                : '';
-            return `<article class="overview-notice ${item.priority === 'important' ? 'is-important' : ''}">
-            <span class="overview-bulletin-icon"><i class="ph ${item.priority === 'important' ? 'ph-warning-circle' : 'ph-megaphone'}" aria-hidden="true"></i></span>
-            <div class="overview-bulletin-copy">
-                <div class="overview-bulletin-title"><strong>${escapeHtml(item.title)}</strong>${item.priority === 'important' ? '<span class="status-badge status-badge-warning">重要</span>' : ''}${visibilityBadges}</div>
-                ${item.content ? `<p>${escapeHtml(item.content).replace(/\n/g, '<br>')}</p>` : ''}
-                <div class="overview-notice-meta">
-                    ${item.expires_on ? `<span>顯示至 ${displayDate(item.expires_on)}</span>` : ''}
-                    ${this._renderLinkedRoutine(item, isAdmin)}
-                    ${safeUrl(item.link_url) ? `<a class="overview-inline-link" href="${safeUrl(item.link_url)}" target="_blank" rel="noopener noreferrer"><i class="ph ph-arrow-square-out" aria-hidden="true"></i>${escapeHtml(item.link_label || '開啟相關連結')}</a>` : ''}
-                </div>
-            </div>
-            ${isAdmin ? `<div class="overview-bulletin-actions"><button type="button" class="btn btn-secondary btn-sm" onclick="app.editOverviewNotice('${escapeHtml(item._id)}')"><i class="ph ph-pencil-simple" aria-hidden="true"></i>編輯公告</button></div>` : ''}
-        </article>`;
-        }).join('');
-
-        const emptyHtml = !meetingHtml && !noticeHtml
-            ? '<div class="overview-empty-compact">目前沒有公告。</div>'
-            : '';
-
-        return `<section class="overview-panel" aria-labelledby="overview-bulletin-heading">
-            <div class="overview-panel-header">
-                <div><h3 id="overview-bulletin-heading">實驗室公告</h3><p>包含本學期 Meeting 與近期通知</p></div>
-                ${isAdmin ? '<div class="toolbar-actions"><button class="btn btn-secondary btn-sm" onclick="app.showAllNotices=!app.showAllNotices;app.renderOverview()">' + (this.showAllNotices ? '只看有效公告' : '全部公告') + '</button><button type="button" class="btn btn-secondary btn-sm" onclick="app.switchTab(&quot;routine&quot;)">管理行事</button><button type="button" class="btn btn-primary btn-sm" onclick="app.openOverviewNoticeComposer()"><i class="ph ph-plus" aria-hidden="true"></i>新增公告</button></div>' : ''}
-            </div>
-
-            <div class="overview-bulletin-list">${meetingHtml}${noticeHtml}${emptyHtml}</div>
-        </section>`;
-    },
-
-    _renderLinkedRoutine: function(item, canOpenRoutine = false) {
-        if (!item.routine_id) return '';
-        const routine = (this.data.routines || []).find(entry => entry._id === item.routine_id);
-        if (!routine) return '';
-        const detail = [routine.category, routine.next_due].filter(Boolean).join(' · ');
-        const label = escapeHtml(detail || routine.name || '相關行事');
-        return canOpenRoutine
-            ? `<button type="button" class="overview-linked-routine" onclick="app.switchTab('routine')"><i class="ph ph-calendar-check" aria-hidden="true"></i>${label}</button>`
-            : `<span class="overview-linked-routine is-static"><i class="ph ph-calendar-check" aria-hidden="true"></i>${label}</span>`;
     },
 
     _renderStatusStrip: function(dutyData, isAdmin, accounting = null, openLogs = 0) {
@@ -342,7 +234,10 @@ export const dashboardModule = {
             if (!button) return;
             dialog.close();
             if (this.currentRole !== 'Admin') return;
-            if (button.hasAttribute('data-page')) this.switchTab(key === 'duty' && this.previousWeek ? 'duty-history' : key);
+            if (button.hasAttribute('data-page')) {
+                if (key === 'routine') this.routineFilter = 'all';
+                this.switchTab(key === 'duty' && this.previousWeek ? 'duty-history' : key);
+            }
             if (button.dataset.item) {
                 const method = {logs:'openLogModal', accounting:'openAccModal', routine:'openRoutineEditModal'}[key];
                 this[method](button.dataset.item);
@@ -353,78 +248,54 @@ export const dashboardModule = {
         dialog.showModal();
     },
 
-    _renderRoutineSummary: function(isAdmin) {
-        const routines = typeof this.getUpcomingRoutines === 'function'
-            ? this.getUpcomingRoutines(isAdmin ? 6 : 5)
-            : [];
-        const today = localDateString();
-        const rows = routines.map(routine => {
-            let stateClass = 'routine-status-ok';
-            let stateText = routine.next_due || '未設定日期';
-            if (routine.next_due && routine.next_due < today) {
-                stateClass = 'routine-status-overdue';
-                stateText = `${routine.next_due} · 已逾期`;
-            } else if (routine.next_due === today) {
-                stateClass = 'routine-status-warn';
-                stateText = `${routine.next_due} · 今天`;
-            }
-
-            const body = `<span>${escapeHtml(routine.name)}</span><span class="${stateClass}">${escapeHtml(stateText)}</span>`;
-            if (isAdmin) return `<button type="button" class="overview-routine-row" onclick="app.switchTab('routine')">${body}</button>`;
-            const url = safeUrl(routine.url);
-            return url
-                ? `<a class="overview-routine-row" href="${url}" target="_blank" rel="noopener noreferrer">${body}</a>`
-                : `<div class="overview-routine-row is-static">${body}</div>`;
-        }).join('');
-
-        return `<section class="overview-panel" aria-labelledby="overview-routine-heading">
-            <div class="overview-panel-header">
-                <div><h3 id="overview-routine-heading">${isAdmin ? '近期實驗室行事' : '近期行事'}</h3><p>依日期排序</p></div>
-                ${isAdmin ? '<button class="btn btn-secondary btn-sm" onclick="app.switchTab(\'routine\')">查看全部</button>' : ''}
-            </div>
-            <div class="overview-routine-list">${rows || '<div class="overview-empty-compact">目前沒有近期事項。</div>'}</div>
-        </section>`;
-    },
-
     _renderMeetingEditor: function(meeting) {
         return `<section class="overview-inline-editor" data-draft-key="meeting" aria-labelledby="meeting-editor-heading">
             <div class="overview-editor-heading"><div><h4 id="meeting-editor-heading">編輯本學期 Meeting</h4><p>變更會直接顯示在這張資訊卡。</p></div></div>
             <div class="overview-editor-grid">
-                <div class="form-group"><label for="meeting-title">標題</label><input id="meeting-title" type="text" value="${escapeHtml(meeting.title || '本學期 Meeting')}"></div>
+                <div class="form-group overview-editor-wide"><div class="publication-heading"><label for="meeting-title">標題</label>${publicationSwitch('meeting-published', meeting.published !== false)}</div><input id="meeting-title" type="text" value="${escapeHtml(meeting.title || '本學期 Meeting')}"></div>
                 <div class="form-group"><label for="meeting-schedule">時間</label><input id="meeting-schedule" type="text" value="${escapeHtml(meeting.schedule || '')}" placeholder="例如：每週三 14:00–16:00"></div>
                 <div class="form-group"><label for="meeting-location">地點</label><input id="meeting-location" type="text" value="${escapeHtml(meeting.location || '')}" placeholder="例如：電機二館 301"></div>
-                <div class="form-group"><label for="meeting-link-url">相關連結（選填）</label><input id="meeting-link-url" type="url" value="${escapeHtml(meeting.link_url || '')}"></div>
+                <div class="form-group overview-editor-wide"><label for="meeting-link-url">相關連結（選填）</label><input id="meeting-link-url" type="url" value="${escapeHtml(meeting.link_url || '')}"></div>
                 <div class="form-group overview-editor-wide"><label for="meeting-content">補充說明（選填）</label><textarea id="meeting-content" rows="3">${escapeHtml(meeting.content || '')}</textarea></div>
-                <label class="overview-check overview-editor-wide"><input id="meeting-published" type="checkbox" ${meeting.published !== false ? 'checked' : ''}>顯示於一般成員總覽</label>
             </div>
             <div class="overview-editor-actions"><button type="button" class="btn btn-secondary" onclick="app.cancelMeetingInfoEdit()">取消</button><button type="button" class="btn btn-primary" id="btn-save-meeting" onclick="app.saveMeetingInfo()">儲存 Meeting</button></div>
         </section>`;
     },
 
+    syncNoticeDate(title) {
+        const input = document.getElementById('notice-event');
+        if (!this.overviewNoticeEditId && input && !input.dataset.manual) input.value = noticeDate({ title });
+    },
+
     _renderNoticeEditor: function(editing = {}) {
         const isEditing = Boolean(this.overviewNoticeEditId);
-        const routineOptions = [...(this.data.routines || [])]
-            .sort((a, b) => String(a.next_due || '9999').localeCompare(String(b.next_due || '9999')))
-            .map(routine => `<option value="${escapeHtml(routine._id)}" ${editing.routine_id === routine._id ? 'selected' : ''}>${escapeHtml(routine.name || '未命名行事')}${routine.next_due ? `｜${escapeHtml(routine.next_due)}` : ''}</option>`)
-            .join('');
-
+        // Keep existing references intact until the administrator explicitly detaches an old notice.
+        const oldRoutine = editing.routine_id && this.data.routines.find(r => r._id === editing.routine_id);
+        const date = editing.routine_id ? oldRoutine?.next_due || '' : noticeDate(editing);
         return `<section class="overview-inline-editor ${isEditing ? 'is-editing' : 'is-new'}" data-draft-key="notice-${escapeHtml(editing._id || 'new')}" aria-labelledby="notice-editor-heading">
             <div class="overview-editor-heading" hidden><div><h4 id="notice-editor-heading">${isEditing ? '編輯公告' : '新增公告'}</h4></div></div>
             <div class="overview-editor-grid">
-                <div class="form-group overview-editor-wide"><label for="notice-title">標題</label><input id="notice-title" type="text" value="${escapeHtml(editing.title || '')}"></div>
+                <div class="form-group overview-editor-wide"><div class="publication-heading"><label for="notice-title">標題</label>${publicationSwitch('notice-published', editing.published !== false)}</div><input id="notice-title" type="text" oninput="app.syncNoticeDate(this.value)" value="${escapeHtml(editing.title || '')}"></div>
                 <div class="form-group overview-editor-wide"><label for="notice-content">內容</label><textarea id="notice-content" rows="4">${escapeHtml(editing.content || '')}</textarea></div>
-            </div><label class="overview-check"><input id="notice-published" type="checkbox" ${editing.published !== false ? 'checked' : ''}>向一般成員顯示</label>
+                ${editing.routine_id ? `<div class="form-group overview-editor-wide">
+                    <small>舊公告沿用「${escapeHtml(oldRoutine?.name || '已移除的行事')}」的日期。</small>
+                    <label class="overview-check"><input type="checkbox" id="notice-detach" onchange="document.getElementById('notice-date-field').hidden=!this.checked">改為獨立公告</label>
+                </div>` : ''}
+                <div class="form-group overview-editor-wide" id="notice-date-field" ${editing.routine_id ? 'hidden' : ''}>
+                    <label for="notice-event">活動日期（選填）</label><input id="notice-event" type="date" oninput="this.dataset.manual=1" value="${escapeHtml(date)}">
+                    <small>有日期的公告從 30 天前顯示到當天。公告不寄信。</small>
+                </div>
+            </div>
             <details class="editor-options"><summary>進階設定（連結、置頂、下架）</summary><div class="overview-editor-grid">
                 <div class="form-group"><label for="notice-priority">重要程度</label><select id="notice-priority"><option value="normal" ${editing.priority !== 'important' ? 'selected' : ''}>一般</option><option value="important" ${editing.priority === 'important' ? 'selected' : ''}>重要</option></select></div>
                 <div class="form-group"><label for="notice-expires">下架日期（選填）</label><input id="notice-expires" type="date" value="${escapeHtml(editing.expires_on || '')}"></div>
-                <div class="form-group overview-editor-wide"><label for="notice-routine">連結實驗室行事（選填）</label><select id="notice-routine"><option value="">不連結行事</option>${routineOptions}</select><small>行事日期變更時，公告會同步更新。</small></div>
                 <div class="form-group"><label for="notice-link-label">連結文字（選填）</label><input id="notice-link-label" type="text" value="${escapeHtml(editing.link_label || '')}"></div>
                 <div class="form-group"><label for="notice-link-url">連結網址（選填）</label><input id="notice-link-url" type="url" value="${escapeHtml(editing.link_url || '')}"></div>
                 <label class="overview-check"><input id="notice-pinned" type="checkbox" ${editing.pinned ? 'checked' : ''}>置頂顯示</label>
             </div>
             </details><div id="overview-notice-error" class="form-error" role="alert"></div>
             <div class="overview-editor-actions">
-                ${isEditing ? `<button type="button" class="btn btn-secondary btn-icon-danger overview-delete-action" onclick="app.deleteOverviewNotice('${escapeHtml(editing._id)}')"><i class="ph ph-trash" aria-hidden="true"></i>刪除公告</button>` : ''}
+                ${isEditing ? `<button type="button" class="btn btn-secondary btn-icon-danger overview-delete-action" data-id="${escapeHtml(editing._id)}" onclick="app.deleteOverviewNotice(this.dataset.id)"><i class="ph ph-trash" aria-hidden="true"></i>刪除公告</button>` : ''}
                 <span class="overview-editor-action-spacer"></span>
                 <button type="button" class="btn btn-secondary" onclick="app.cancelOverviewNoticeEdit()">取消</button>
                 <button type="button" class="btn btn-primary" id="btn-save-notice" onclick="app.saveOverviewNotice()">${isEditing ? '儲存變更' : '新增公告'}</button>
@@ -435,30 +306,25 @@ export const dashboardModule = {
     renderOverview: function() {
         const container = document.getElementById('overview-content');
         if (!container || !this.currentMember) return;
-        const drafts = captureFormDrafts(container);
+        const today = boardToday();
+        if (today !== this.boardDate) {
+            this.boardDate = today;
+            clearTimeout(this.boardTimer);
+            const nextDay = Date.parse(today + 'T00:00:00+08:00') + 86400000;
+            this.boardTimer = setTimeout(() => {
+                if (this.activePage === 'overview') this.renderOverview();
+                if (this.activePage === 'routine') { this.renderRoutine(); this.renderOverview(); }
+            }, Math.max(1, nextDay - Date.now() + 50));
+        }
 
         const isAdmin = this.currentRole === 'Admin';
         const dutyData = this._getOverviewDutyData();
-        const tasks = this._getOverviewTasks(dutyData);
         const updates = `<div class="release-note"><strong>更新</strong><button type="button" onclick="app.switchTab('servers')">Server 即時監控</button><span aria-hidden="true">·</span><button type="button" onclick="app.directorySection='alumni';document.getElementById('search-member').value='';app.switchTab('members');app.showPapers(false);document.getElementById('member-list').scrollIntoView({block:'start'})">歷屆成員與學位查詢</button></div>`;
 
-        if (isAdmin) {
-            container.innerHTML = `
-                ${updates}
-                ${this._renderOperationsOverview()}
-                ${this.dutyAccessWarning?.(dutyData) || ''}
-                ${this.realtimeLoadState.bulletins === 'loaded' ? this._renderBulletins(true) :
-                    (this.realtimeLoadState.bulletins === 'error' ? '公告讀取失敗' : '公告載入中…')}`;
-            restoreFormDrafts(container, drafts);
-            return;
-        }
-
-        container.innerHTML = `
-            ${updates}
-            ${this._renderOverviewTasks(tasks)}
-            ${dutyData.isCurrentUser && !dutyData.submitted ? '' : this._renderStatusStrip(dutyData, false)}
-            ${this._renderBulletins(false)}
-            ${this._renderRoutineSummary(false)}`;
+        const summary = isAdmin
+            ? this._renderOperationsOverview() + (this.dutyAccessWarning?.(dutyData) || '')
+            : this._renderOverviewTasks(this._getOverviewTasks(dutyData)) + (dutyData.isCurrentUser && !dutyData.submitted ? '' : this._renderStatusStrip(dutyData, false));
+        container.innerHTML = updates + summary + renderBoard(this.data, this.realtimeLoadState, isAdmin, today);
     },
 
     toggleOverviewEditor: function() {
@@ -524,8 +390,9 @@ export const dashboardModule = {
             content: document.getElementById('meeting-content')?.value.trim() || '',
             link_url: document.getElementById('meeting-link-url')?.value.trim() || '',
             link_label: '開啟 Meeting 連結',
-            published: Boolean(document.getElementById('meeting-published')?.checked),
+            published: isPublished('meeting-published'),
             pinned: true,
+            expires_on: null,
             priority: 'normal',
             updated_at: new Date().toISOString(),
             updated_by: this.currentMember.Student_ID
@@ -559,6 +426,25 @@ export const dashboardModule = {
         const existing = this.overviewNoticeEditId
             ? this.data.bulletins.find(item => item._id === this.overviewNoticeEditId)
             : null;
+        const routineId = document.getElementById('notice-detach')?.checked ? null : existing?.routine_id || null;
+        const routine = this.data.routines.find(r => r._id === routineId);
+        const published = isPublished('notice-published');
+        const eventDate = routineId ? null : document.getElementById('notice-event').value
+            || null;
+        const expires = document.getElementById('notice-expires').value || null;
+        if (this.overviewNoticeEditId && !existing) {
+            errorElement.textContent = '公告已移除，請關閉編輯視窗。';
+            return;
+        }
+        if (routineId && published && !routine?.visible_to_users) {
+            errorElement.textContent = '原行事不存在或未公開，請改為獨立公告或關閉公開顯示。';
+            return;
+        }
+        if (eventDate && expires && expires < eventDate) {
+            errorElement.textContent = '下架日期不能早於活動日期。';
+            document.getElementById('notice-expires').closest('details').open = true;
+            return;
+        }
         const id = this.overviewNoticeEditId || this.generateId('NTC');
         const button = document.getElementById('btn-save-notice');
         const payload = {
@@ -566,12 +452,13 @@ export const dashboardModule = {
             title,
             content,
             priority: document.getElementById('notice-priority')?.value || 'normal',
-            expires_on: document.getElementById('notice-expires')?.value || null,
+            event_on: eventDate,
+            expires_on: expires,
             link_label: document.getElementById('notice-link-label')?.value.trim() || '',
             link_url: document.getElementById('notice-link-url')?.value.trim() || '',
-            routine_id: document.getElementById('notice-routine')?.value || null,
+            ...(existing?.routine_id ? { routine_id: routineId } : {}),
             pinned: Boolean(document.getElementById('notice-pinned')?.checked),
-            published: Boolean(document.getElementById('notice-published')?.checked),
+            published,
             created_at: existing?.created_at || new Date().toISOString(),
             updated_at: new Date().toISOString(),
             updated_by: this.currentMember.Student_ID

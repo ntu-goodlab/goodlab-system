@@ -137,8 +137,8 @@ const app = {
             <h3 style="color: var(--primary); border-bottom: 2px solid var(--border-color); padding-bottom: 8px; margin-bottom: 12px;">值日生執行紀錄</h3>
             <p>依週次查看已完成與未完成順延的值日紀錄。展開後只顯示叫貨內容與本週留言，不顯示一般清潔細項。</p>`,
         'routine': `
-            <h3 style="color: var(--primary); border-bottom: 2px solid var(--border-color); padding-bottom: 8px; margin-bottom: 12px;">實驗室行事</h3>
-            <p style="margin-bottom: 10px;">管理例行工作、活動與行政期限，可設定週期性或一次性日期。僅 Admin 可編輯。</p>`,
+            <h3 style="color: var(--primary); border-bottom: 2px solid var(--border-color); padding-bottom: 8px; margin-bottom: 12px;">公告與行事</h3>
+            <p style="margin-bottom: 10px;">「公告」可找回未公開、已下架與尚未顯示的公告。行事可設定一次性日期或週期，於 7 天前和當天寄信提醒。公告只在網站顯示。</p>`,
         'employment': `
             <h3 style="color: var(--primary); border-bottom: 2px solid var(--border-color); padding-bottom: 8px; margin-bottom: 12px;">學生聘僱管理</h3>
             <p style="margin-bottom: 10px;">管理各計畫的學生聘僱紀錄，包含甘特圖與 Excel 匯出。僅 Admin 可見。</p>`
@@ -149,7 +149,7 @@ const app = {
         servers: '<p>在 177 選「申請帳號」，核准前可撤回。開通後以原 Google 帳號重新驗證即可查看密碼，同一分頁最多保留一小時。已有 Windows 帳號請照常登入。</p>',
         'logs': `<p>可搜尋並查看故障描述、處理方式與結案狀態。紀錄由管理員新增與修改；如有補充，請聯絡設備負責人。</p>`,
         'overview': `
-            <p>這裡集中顯示本週值日、公告、Meeting、近期行事與實驗室狀況。</p>
+            <p>總覽顯示本週值日、固定 Meeting、一般公告及今天起 30 天內的行事。</p>
             <ul><li>點選值日區塊可查看本週工作。</li><li>維修與行事摘要會隨資料更新，不必等每週信件。</li><li>公告若附有連結，可直接由公告開啟。</li></ul>`,
         'duty': `
             <p>所有成員都能看到本週輪值與順序；只有當週值日生及 Admin 能修改清單。</p>
@@ -284,7 +284,7 @@ const app = {
             'inventory': '儀器與產編',
             'duty': '值日生工作',
             'duty-history': '值日生執行紀錄',
-            'routine': '實驗室行事',
+            'routine': '公告與行事',
             'employment': '學生聘僱'
         };
         const titleEl = document.getElementById('current-page-title');
@@ -371,7 +371,7 @@ const app = {
                 source: () => query(collection(db, 'routines'), where('visible_to_users', '==', true)),
                 onData: () => this.renderOverview()
             },
-            bulletins: { dataKey: 'bulletins', withId: true, onData: () => this.renderOverview() },
+            bulletins: { dataKey: 'bulletins', withId: true, onData: () => { this.renderOverview(); this.renderRoutine(); } },
             public_bulletins: {
                 collectionName: 'bulletins', userFacingName: '公開公告', dataKey: 'bulletins', withId: true,
                 source: () => query(collection(db, 'bulletins'), where('published', '==', true)),
