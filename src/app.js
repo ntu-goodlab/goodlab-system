@@ -7,6 +7,7 @@
 
 // === 基礎設施 ===
 import './record-list.css';
+import './instruments.css';
 import { setupTableSort } from './record-list.js';
 import { db, collection, onSnapshot, doc, deleteDoc, query, where } from './firebase.js';
 import { showNotification, closeModal, populateLocationSelects, fillMemberSelect, fillPayerSelect, copyEmail } from './ui.js';

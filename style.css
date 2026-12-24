@@ -135,7 +135,6 @@ button { touch-action: manipulation; }
 .inventory-check small { color: var(--text-muted); font-size: 12px; }
 .inventory-check.is-checked { border-color: #a7cbbc; background: #f0f8f4; color: var(--success); }
 .inventory-check:disabled { cursor: default; }
-.instrument-status { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; white-space: nowrap; }
 .instrument-contact-mobile { display: none; }
 .duty-submit-summary { color: var(--text-muted); padding: 12px 0; line-height: 1.7; }
 .preview-banner { position: sticky; top: 0; z-index: 4000; padding: 8px 16px; background: #fff4ce; color: #4a3712; font-size: 13px; }
@@ -261,24 +260,6 @@ textarea { resize: vertical; min-height: 80px; }
 .close:hover { color: var(--danger); }
 .modal-body { padding: 24px; overflow-y: auto; }
 .modal-footer { padding: 16px 24px; border-top: 1px solid var(--border-color); display: flex; justify-content: flex-end; gap: 12px; background: #f8fafc; border-radius: 0 0 12px 12px; }
-
-/* 儀器 Modal 專用雙欄佈局 */
-.modal-grid-layout { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 24px; align-items: start; }
-@media (max-width: 768px) { .modal-grid-layout { grid-template-columns: 1fr; } }
-
-/* 產編標籤 (Inv-Tag) */
-.inv-tag {
-    background: var(--bg-page); border: 1px solid var(--border-color); padding: 8px 12px; border-radius: 6px;
-    font-size: 0.85rem; display: flex; flex-direction: column; gap: 2px; position: relative; margin-bottom: 8px;
-}
-.inv-tag-name { font-weight: 600; color: var(--text-main); }
-.inv-tag-id { font-size: 0.75rem; color: var(--text-muted); font-family: monospace; }
-.inv-tag-remove {
-    position: absolute; top: -6px; right: -6px; background: var(--danger); color: white;
-    width: 20px; height: 20px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
-    cursor: pointer; font-size: 12px; box-shadow: 0 2px 4px rgba(0,0,0,0.2);
-}
-.inv-tag-remove:hover { background: #b91c1c; transform: scale(1.1); }
 
 /* 吐司通知 (Toast) */
 .toast-container { position: fixed; bottom: 24px; right: 24px; z-index: 9999; display: flex; flex-direction: column; gap: 12px; pointer-events: none; }
@@ -1869,9 +1850,6 @@ button.employment-span-value:hover { background: rgba(255, 255, 255, .4); }
 @media (max-width: 768px) {
     .inventory-check { min-width: 88px; }
     .btn-sm { min-height: 44px; }
-    .instrument-contact-mobile { display: block; font-size: 13px; white-space: normal; margin-top: 8px; }
-    .instrument-contact-mobile summary { min-height: 44px; padding: 10px 0; cursor: pointer; color: var(--primary); }
-    .instrument-contact-mobile p { max-width: 230px; }
     .data-health > div { align-items: flex-start; }
 }
 
@@ -1886,7 +1864,6 @@ button.employment-span-value:hover { background: rgba(255, 255, 255, .4); }
 .duty-completion .duty-submit-summary { margin:6px 0 0; padding:0; font-size:.9rem; line-height:1.6; color:var(--text-muted); }
 .duty-completion .btn { flex-shrink:0; min-height:44px; white-space:nowrap; }
 .duty-completion .btn:disabled { background:#e7ebf1; color:#64748b; border-color:#d6dde7; opacity:1; cursor:not-allowed; }
-.instrument-manual-link { display:flex; width:fit-content; align-items:center; gap:6px; min-height:36px; margin-top:8px; padding:4px 10px; border:1px solid var(--border-color); border-radius:6px; color:var(--primary); text-decoration:none; font-size:.85rem; }
 .access-request-notice { display:flex; align-items:center; gap:16px; padding:20px; margin-bottom:20px; border:1px solid #f6c66d; border-left:5px solid var(--warning); border-radius:12px; background:#fffbeb; color:#78350f; }
 .access-request-notice > i { font-size:28px; flex-shrink:0; }
 .access-request-notice > div { flex:1; min-width:0; }
@@ -1902,7 +1879,6 @@ button.employment-span-value:hover { background: rgba(255, 255, 255, .4); }
  .access-request-notice { flex-wrap:wrap; gap:12px; padding:16px; }
  .access-request-notice .btn { width:100%; }
 }
-.instrument-manual-link:hover { background:var(--bg-hover); }
 .record-details-dialog { max-width:640px; }
 .record-details { margin:20px 0 0; }
 .record-details > div { display:grid; grid-template-columns:90px minmax(0,1fr); gap:16px; padding:12px 0; border-bottom:1px solid var(--border-color); }
@@ -1937,7 +1913,6 @@ button.employment-span-value:hover { background: rgba(255, 255, 255, .4); }
  .employment-header p { font-size:.82rem; line-height:1.6; }
  .duty-completion { padding:18px; flex-direction:column; align-items:stretch; gap:16px; }
  .duty-completion .btn { align-self:flex-end; min-width:160px; }
- .instrument-manual-link { min-height:44px; }
     .overview-panel-header > .toolbar-actions { flex-wrap:wrap; }
  .record-details > div { grid-template-columns:1fr; gap:5px; }
 }
@@ -2036,11 +2011,6 @@ button.employment-span-value:hover { background: rgba(255, 255, 255, .4); }
 }
 
 /* Equipment lookup and maintenance forms */
-.asset-copy {background:none;border:none;font:inherit;font-weight:600;color:var(--primary);cursor:pointer}
-.asset-line {margin-top:6px;line-height:1.5;font-size:.86rem;white-space:normal;overflow-wrap:anywhere}
-.asset-line > span {display:block;color:var(--text-muted)}
-.asset-copy {font-size:.85rem;padding:6px 0}
-.asset-copy:hover {text-decoration:underline}
 .asset-results {margin:12px 0 16px;background:white;border:1px solid var(--color-border);border-radius:10px;padding:12px}
 .asset-results summary {cursor:pointer;color:var(--primary);font-weight:600;font-size:.9rem}
 .asset-results .list-search {display:block;margin-top:12px}

@@ -97,14 +97,9 @@
 .inst-history button small { grid-column:2; font-size:.85rem; color:var(--text-muted); }
 .inst-history .is-open { color:var(--warning); }
 .inst-history .is-closed { color:var(--success); }
-.inst-table .instrument-status { white-space:normal; justify-content:flex-end; }
-.inst-history-toggle { font-family:inherit; cursor:pointer; background:white; }
-.inst-history-toggle[aria-expanded=true] { color:var(--primary); border-color:currentColor; }
 .list-page .board-entry > .btn { min-height:44px; }
-.inst-links { display:flex; flex-wrap:wrap; gap:0 8px; }
 #inv-table .inventory-actions { flex-wrap:wrap; }
 @container records (width > 860px) {
-    .inst-table td:first-child, .inst-table th:first-child { min-width:114px; }
     #inv-table td:first-child { min-width:130px; }
 }
 .routine-table .routine-cycle-cell { white-space:normal; }
@@ -159,14 +154,7 @@
     .ledger-table td.acc-payback:not(:has(.acc-debt))::before { content:"還款 "; color:var(--text-muted); }
     .ledger-table .accounting-payback-display { vertical-align:top; }
     .ledger-table td.acc-payback small { text-align:right; }
-    .inst-table tr[data-index] { grid-template-columns:minmax(0,1fr) minmax(78px,28%); grid-template-areas:'name status' 'name location' 'name edit'; align-items:start; }
-    #inst-tbody > tr > td:nth-child(2) { grid-area:name; }
-    #inst-tbody > tr > td:nth-child(3) { grid-area:location; text-align:right; color:var(--text-muted); }
-    #inst-tbody > tr[data-index] > td:first-child { grid-area:status; text-align:right !important; }
-    #inst-tbody > tr > td:nth-child(6) { grid-area:edit; text-align:right !important; }
-    #inst-tbody .hide-mobile, #inv-table .inventory-desktop-only { display:none; }
-    #inst-tbody .instrument-contact-mobile, #inst-tbody .sub-row, #inst-tbody .sub-row td { display:block; }
-    #inst-tbody .instrument-contact-mobile summary { cursor:pointer; padding:10px 0; min-height:44px; color:var(--primary); }
+    #inv-table .inventory-desktop-only { display:none; }
     .inst-history button { grid-template-columns:minmax(0,1fr) auto; }
     .inst-history button strong, .inst-history button small { grid-column:1/-1; }
     .inst-history .is-open, .inst-history .is-closed { grid-column:2; grid-row:1; }

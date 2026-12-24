@@ -441,6 +441,57 @@ test('另一台儀器已取得產編時停止整筆關聯，不覆寫位置', as
 });
 
 import { assetIndex, matchesAsset } from '../src/asset-search.js';
+import { escapeHtml } from '../src/utils.js';
+import { equipmentState } from '../src/equipment-state.js';
+
+test('多筆產編預設收合，跨儀器和產編搜尋會先顯示符合項，保留未匹配與清冊缺漏', () => {
+    const app = loadModule('instruments.js', 'instrumentsModule', { matchesAsset, escapeHtml });
+    const ids = ['P1', 'P2', 'P3'];
+    const row = { Name:'Server 177', Linked_Property_IDs:ids };
+    const { properties } = assetIndex([{Property_ID:'P1', Name:'主記憶體'}, {Property_ID:'P2', Name:'伺服器 <測試>'}], []);
+    for (const term of ['', '177']) {
+        const html = app.instrumentAssets(row, properties, term);
+        assert.match(html, /產編 3 筆/);
+        assert.doesNotMatch(html, / open>/);
+    }
+    const html = app.instrumentAssets(row, properties, '177 伺服器');
+    assert.match(html, / open>/);
+    assert.ok(html.indexOf('P2') < html.indexOf('P1'));
+    assert.match(html, /伺服器 &lt;測試&gt;/);
+    assert.match(html, /P3[\s\S]+清冊無對應資料/);
+    assert.equal((html.match(/class="asset-copy"/g) || []).length, 2);
+    assert.doesNotMatch(app.instrumentAssets({Linked_Property_IDs:['P1']}, properties, ''), /<details/);
+    assert.deepEqual(ids, ['P1','P2','P3']);
+});
+
+test('未載入完整維修紀錄時不亮綠燈，停用優先於正常登記', () => {
+    const app = loadModule('instruments.js', 'instrumentsModule', { equipmentState });
+    const row = {Instrument_ID:'I1', Is_Active:true};
+    Object.assign(app, {realtimeLoadState:{logs:'loaded'}, approvedAccessEnabled:true, data:{logs:[]}});
+    const render = () => app.instrumentStatus(app.instrumentState(row));
+    assert.match(render(), /狀態待確認/);
+    app.activeLogScope = 'All';
+    assert.match(render(), /instrument-status recent/);
+    app.data.logs.push({Instrument_ID:'I1',Status:'Open',Use_State:'stopped'});
+    assert.match(render(), /暫停使用/);
+    assert.doesNotMatch(render(), / recent/);
+});
+
+test('解除後復原保留產編原順序及新增項，編輯期間不修改原始資料', () => {
+    const elements = {'Modal_Linked_Tags':{}, 'property-picker':{value:''}, 'property-results':{replaceChildren(){}}};
+    const app = loadModule('instruments.js', 'instrumentsModule', {
+        assetIndex, escapeHtml, document:{getElementById:id=>elements[id],querySelectorAll:()=>[]}
+    });
+    app.editingInstrument = {Linked_Property_IDs:['P1','P2']};
+    app.currentEditingInstTags = ['P2','P3'];
+    app.data = {inventory:[]};
+    app.renderModalInstTags();
+    assert.match(elements.Modal_Linked_Tags.innerHTML, /復原關聯，P1/);
+    app.currentEditingInstTags.push('P1');
+    app.renderModalInstTags();
+    assert.deepEqual([...app.currentEditingInstTags], ['P1','P2','P3']);
+    assert.deepEqual(app.editingInstrument.Linked_Property_IDs, ['P1','P2']);
+});
 
 test('報帳查詢使用俗稱、登記名稱、型號和產編，未關聯項目仍可查', () => {
     const linked = {Property_ID:'P1',Name:'光學膜厚系統',Model:'T-10'};
