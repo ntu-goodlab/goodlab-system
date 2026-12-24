@@ -131,12 +131,13 @@
                         <table class="list-table inst-table" aria-label="實驗室儀器">
                             <thead>
                                 <tr>
-                                    <th data-sort="Is_Active" style="width:114px; text-align:center;">狀態</th>
-                                    <th data-sort="Name" style="cursor:pointer;">儀器名稱</th>
-                                    <th data-sort="Location" style="width:120px;">區域</th>
-                                    <th class="hide-mobile" style="width:150px;">廠商資訊</th>
-                                    <th class="hide-mobile" style="width:120px;">負責人</th>
-                                    <th class="inst-actions-header" style="text-align:center; width:80px;">操作</th>
+                                    <th data-sort="Is_Active">狀態</th>
+                                    <th data-sort="Name">儀器名稱</th>
+                                    <th>產編與登記名稱</th>
+                                    <th data-sort="Location">區域</th>
+                                    <th>廠商資訊</th>
+                                    <th>負責人</th>
+                                    <th class="inst-actions-header">操作</th>
                                 </tr>
                             </thead>
                             <tbody id="inst-tbody"></tbody>
@@ -521,34 +522,54 @@
     </div>
 
     <div id="inst-modal" class="modal hidden">
-        <div class="modal-content" style="max-width: 850px;">
-            <div class="modal-header"><h3 id="i-modal-title">新增儀器</h3><span class="close" onclick="app.closeModal('inst-modal')">&times;</span></div>
-            <div class="modal-body modal-grid-layout">
-                <div class="inst-form-left">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="i-modal-title" tabindex="-1" data-initial-focus>新增儀器</h3>
+                <button type="button" class="close" aria-label="關閉" onclick="app.closeModal('inst-modal')"><i class="ph ph-x" aria-hidden="true"></i></button>
+            </div>
+            <div class="inst-sections list-modes" role="group" aria-label="編輯項目">
+                <button type="button" aria-controls="inst-fields" aria-pressed="true" onclick="app.showInstSection('inst-fields')">基本資料</button>
+                <button type="button" aria-controls="inst-properties" aria-pressed="false" onclick="app.showInstSection('inst-properties')">關聯產編 <span class="inst-count"></span></button>
+            </div>
+            <div class="modal-body">
+                <section id="inst-fields">
                     <input type="hidden" id="Instrument_ID">
                     <div class="form-group">
-                        <label>運作狀態</label>
-                        <input type="hidden" id="Is_Active" value="TRUE">
-                        <div class="filter-group">
-                            <button type="button" class="btn-filter filter-chip active" id="btn-inst-active-true" onclick="app.setInstActive(true)" style="flex:1;">正常運作</button>
-                            <button type="button" class="btn-filter filter-chip" id="btn-inst-active-false" onclick="app.setInstActive(false)" style="flex:1;">報廢停用</button>
-                        </div>
+                        <label for="Name">儀器名稱</label>
+                        <input type="text" id="Name">
                     </div>
-                    <div class="form-group"><label>儀器名稱</label><input type="text" id="Name"></div>
-                    <div class="form-group"><label>實驗區域</label><select id="Location"></select></div>
-                    <div class="form-group"><label>負責人</label><select id="Manager_ID"></select></div>
-                    <div class="form-group"><label>廠商資訊</label><input type="text" id="Vendor_Info"></div>
-                    <div class="form-group"><label for="Manual_Link">使用手冊網址（選填）</label><input type="url" id="Manual_Link" placeholder="https://..." aria-describedby="manual-link-help"><p id="manual-link-help" class="form-help">填入手冊或共用文件網址後，所有成員都能從儀器列表開啟。</p></div>
-                </div>
-                <div class="inst-tags-right">
-                    <label style="display:block; margin-bottom:10px; font-weight:600;"><i class="ph ph-tag"></i> 關聯財產編號</label>
-                    <input type="search" id="property-picker" aria-label="搜尋可關聯產編" placeholder="輸入產編或名稱加入" oninput="app.findPropertyTags(this.value)">
+                    <div class="inst-pair">
+                        <div class="form-group"><label for="Location">實驗區域</label><select id="Location"></select></div>
+                        <div class="form-group"><label for="Manager_ID">負責人</label><select id="Manager_ID"></select></div>
+                    </div>
+                    <div class="form-group"><label for="Vendor_Info">廠商資訊</label><input type="text" id="Vendor_Info"></div>
+                    <div class="form-group">
+                        <label for="Manual_Link">使用手冊網址 <span>選填</span></label>
+                        <input type="url" id="Manual_Link" placeholder="https://" aria-describedby="manual-link-help">
+                        <p id="manual-link-help" class="form-help">所有成員都能從儀器清單開啟此連結。</p>
+                    </div>
+                    <fieldset class="inst-registration">
+                        <legend>設備登記狀態</legend>
+                        <div>
+                            <button type="button" id="btn-inst-active-true" onclick="app.setInstActive(true)"><i class="ph ph-check" aria-hidden="true"></i>在冊</button>
+                            <button type="button" id="btn-inst-active-false" onclick="app.setInstActive(false)"><i class="ph ph-check" aria-hidden="true"></i>報廢停用</button>
+                        </div>
+                        <p id="inst-use-note" class="form-help" role="status"></p>
+                    </fieldset>
+                </section>
+                <section id="inst-properties">
+                    <h4>關聯產編 <span class="inst-count"></span></h4>
+                    <label class="list-search">
+                        <i class="ph ph-magnifying-glass" aria-hidden="true"></i>
+                        <input type="search" id="property-picker" aria-label="搜尋可關聯產編" placeholder="搜尋產編、登記名稱或型號" oninput="app.findPropertyTags(this.value)">
+                    </label>
                     <div id="property-results"></div>
-                    <div id="Modal_Linked_Tags" style="display:flex; flex-direction:column; gap:10px; min-height:100px;"></div>
-                </div>
+                    <div id="Modal_Linked_Tags"></div>
+                    <p id="inst-link-notice" class="sr-only" role="status"></p>
+                </section>
             </div>
             <div class="modal-footer">
-                <button onclick="app.deleteRecord('instruments', document.getElementById('Instrument_ID').value, 'inst-modal')" class="btn btn-danger hidden" id="btn-del-i" style="margin-right: auto;">刪除儀器</button>
+                <button onclick="app.deleteRecord('instruments', document.getElementById('Instrument_ID').value, 'inst-modal')" class="btn hidden" id="btn-del-i"><i class="ph ph-trash" aria-hidden="true"></i>刪除儀器</button>
                 <button onclick="app.closeModal('inst-modal')" class="btn btn-secondary">取消</button>
                 <button onclick="app.saveInstrument()" class="btn btn-primary" id="btn-save-i">儲存</button>
             </div>

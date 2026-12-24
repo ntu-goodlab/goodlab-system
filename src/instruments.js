@@ -7,7 +7,7 @@ import { assetIndex, matchesAsset } from './asset-search.js';
  */
 import { db, doc, runTransaction } from './firebase.js';
 import { LOCATIONS } from './constants.js';
-import { generateId, escapeHtml, taipeiDay } from './utils.js';
+import { escapeHtml, taipeiDay } from './utils.js';
 import { resultCount } from './record-list.js';
 import { UI } from '../shared.js';
 
@@ -16,12 +16,32 @@ export const instrumentsModule = {
     assetLine(item, id, location = '', invoice = false) {
         const code = escapeHtml(id);
         const place = item?.Location && item.Location !== location ? ' · ' + escapeHtml(item.Location) : '';
-        const name = escapeHtml(item?.Name || '未填登記名稱');
+        const name = escapeHtml(item ? item.Name || '未填登記名稱' : '清冊無對應資料');
+        const number = invoice || !item ? `<strong>${code}</strong>`
+            : `<button type="button" class="asset-jump" data-id="${code}" aria-label="查看產編 ${code}" onclick="app.openInvDetailsModal(this.dataset.id)">${code}</button>`;
         return `<div class="asset-line" onclick="event.stopPropagation()">
-            ${invoice ? `<strong>產編 ${code}</strong>` : `<button type="button" class="asset-jump" data-id="${code}" onclick="app.openInvDetailsModal(this.dataset.id)">產編 ${code}</button>`}
-            <span>登記名稱　${name}${place}</span>
-            ${item?.Name ? `<button type="button" class="asset-copy" data-id="${code}" onclick="app.copyAsset(this)">複製產編與名稱</button>` : ''}
+            <div class="asset-info">${number}<span>${name}${place}</span></div>
+            ${item?.Name ? `<button type="button" class="asset-copy" data-id="${code}" title="複製產編與名稱" aria-label="複製產編與名稱，${code} ${name}" onclick="app.copyAsset(this)"><i class="ph ph-copy" aria-hidden="true"></i></button>` : ''}
         </div>`;
+    },
+
+    instrumentAssets(row, properties, term) {
+        const ids = row.Linked_Property_IDs || [];
+        if (!ids.length) return '<small class="asset-missing">尚未關聯產編</small>';
+        const line = id => this.assetLine(properties.get(id), id, row.Location);
+        if (ids.length === 1) return line(ids[0]);
+
+        // Only expand a search that needs the property details to explain the match.
+        const searchAssets = term && !matchesAsset(null, [row], term);
+        const hits = [], rest = [];
+        for (const id of ids) {
+            const match = searchAssets && matchesAsset(properties.get(id) || { Property_ID: id }, [row], term);
+            (match ? hits : rest).push(id);
+        }
+        return `<details class="inst-assets" onclick="event.stopPropagation()" ${hits.length ? 'open' : ''}>
+            <summary><i class="ph ph-tag" aria-hidden="true"></i>產編 ${ids.length} 筆${hits.length ? `<small>符合 ${hits.length} 筆</small>` : ''}<i class="ph ph-caret-down" aria-hidden="true"></i></summary>
+            ${hits.length ? `<div class="asset-hits">${hits.map(line).join('')}</div>` : ''}${rest.map(line).join('')}
+        </details>`;
     },
 
     async copyAsset(button) {
@@ -30,7 +50,17 @@ export const instrumentsModule = {
         const text = item.Property_ID + ' ' + item.Name;
         try {
             await navigator.clipboard.writeText(text);
-            this.showNotification('已複製產編與登記名稱', 'success');
+            if (!button.isConnected) return;
+            const icon = button.querySelector('i');
+            const label = button.getAttribute('aria-label');
+            icon.className = 'ph ph-check';
+            button.disabled = true;
+            button.setAttribute('aria-label', '已複製');
+            setTimeout(() => {
+                icon.className = 'ph ph-copy';
+                button.disabled = false;
+                button.setAttribute('aria-label', label);
+            }, 1500);
         } catch {
             window.prompt('請手動複製產編與登記名稱', text);
         }
@@ -67,6 +97,17 @@ export const instrumentsModule = {
         target.innerHTML = rows.join('') || '查無產編，請改用登記名稱、型號或位置查詢。';
     },
 
+    instrumentState(row) {
+        const loaded = this.realtimeLoadState.logs === 'loaded' && (!this.approvedAccessEnabled || this.activeLogScope === 'All');
+        return equipmentState(row, this.data.logs, loaded);
+    },
+
+    instrumentStatus(title) {
+        const tone = title === '正常運作' ? 'recent' : title === '暫停使用' ? 'missing'
+            : title === '報廢停用' ? 'inactive' : title === '可使用（追蹤中）' ? 'tracking' : 'previous';
+        return `<span class="instrument-status ${tone}" title="${title}"><span${tone === 'recent' ? ' class="sr-only"' : ''}>${title}</span></span>`;
+    },
+
     // === 1. 儀器渲染 ===
     renderInstruments: function() {
         const tbody = document.getElementById('inst-tbody');
@@ -81,6 +122,7 @@ export const instrumentsModule = {
             tbody.innerHTML = this.guestGuardHtml;
             return;
         }
+        if (!document.getElementById('inst-modal').classList.contains('hidden')) this.updateInstUseNote();
         const term = document.getElementById('search-inst').value.trim().toLowerCase();
         const { properties, owners } = assetIndex(this.data.inventory, this.data.instruments);
         const locFilter = document.getElementById('filter-inst-location').value;
@@ -113,46 +155,38 @@ export const instrumentsModule = {
             this.renderInstruments();
         }));
 
+        const states = new Map(filtered.map(row => [row, this.instrumentState(row)]));
         const sortKey = this.sortState.key;
         const dir = this.sortState.direction === 'asc' ? 1 : -1;
+        const order = ['暫停使用', '維修中，請先確認', '狀態待確認', '限制使用', '可使用（追蹤中）', '正常運作', '報廢停用'];
         filtered.sort((a, b) => {
-            let valA = a[sortKey] || ''; let valB = b[sortKey] || '';
-            if (sortKey === 'Is_Active') { valA = a.Is_Active ? 1 : 0; valB = b.Is_Active ? 1 : 0; }
+            if (sortKey === 'Is_Active') return dir * (order.indexOf(states.get(a)) - order.indexOf(states.get(b)));
+            const valA = a[sortKey] || '', valB = b[sortKey] || '';
             return valA > valB ? dir : (valA < valB ? -dir : 0);
         });
 
         const columns = [
-                { 
-                    width: '114px', align: 'center',
-                    render: row => {
-                        const title = equipmentState(row, this.data.logs, this.realtimeLoadState.logs === 'loaded' && (!this.approvedAccessEnabled || this.activeLogScope === 'All'));
-                        const color = ['正常運作','可使用（追蹤中）'].includes(title) ? 'var(--success)' : 'var(--danger)';
-                        return `<span class="instrument-status" style="color:${color}"><span class="log-status-dot" aria-hidden="true"></span>${title}</span>`;
-                    } 
-                },
-                { 
-                    render: row => {
-                        let html = `<strong>${escapeHtml(row.Name)}</strong><div class="inst-links">
-                            <button type="button" class="instrument-manual-link inst-history-toggle" aria-expanded="false"><i class="ph ph-wrench" aria-hidden="true"></i>維修紀錄</button>`;
-                        const manualUrl = /^https?:\/\/[^\s]+$/i.test(String(row.Manual_Link || '').trim()) ? String(row.Manual_Link).trim() : '';
-                        if (manualUrl) html += `<a class="instrument-manual-link" href="${escapeHtml(manualUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()"><i class="ph ph-book-open" aria-hidden="true"></i>使用手冊<span class="sr-only">：${escapeHtml(row.Name)}，開啟新分頁</span></a>`;
-                        html += `</div><details class="instrument-contact-mobile" onclick="event.stopPropagation()"><summary>負責人與聯絡資訊</summary><p>負責人：${escapeHtml(this.getMemberName(row.Manager_ID) || '尚未指定')}</p><p>廠商：${escapeHtml(row.Vendor_Info || '尚未填寫')}</p></details>`;
-                        if (row.Linked_Property_IDs && row.Linked_Property_IDs.length > 0) {
-                            for (const id of row.Linked_Property_IDs) {
-                                const item = properties.get(id);
-                                html += item ? this.assetLine(item, id, row.Location)
-                                    : `<small class="asset-missing">產編 ${escapeHtml(id)} · 清冊無對應資料</small>`;
-                            }
-                        } else html += '<small class="asset-missing">尚未關聯產編</small>';
-                        return html;
-                    }
-                },
-                { width: '120px', render: row => escapeHtml(row.Location || '-') },
-                { width: '150px', className: 'hide-mobile', render: row => escapeHtml(row.Vendor_Info || '-') },
-                { width: '120px', className: 'hide-mobile', render: row => escapeHtml(this.getMemberName(row.Manager_ID)) }
+            { className: 'inst-state', render: row => this.instrumentStatus(states.get(row)) },
+            { className: 'inst-identity', render: row => {
+                const manual = String(row.Manual_Link || '').trim();
+                const name = escapeHtml(row.Name);
+                return `<strong>${name}</strong>
+                    <details class="instrument-contact-mobile" onclick="event.stopPropagation()">
+                        <summary>${escapeHtml(row.Location || '未填區域')} · ${escapeHtml(this.getMemberName(row.Manager_ID) || '未指定負責人')}<i class="ph ph-caret-down" aria-hidden="true"></i></summary>
+                        <p>廠商：${escapeHtml(row.Vendor_Info || '尚未填寫')}</p>
+                    </details>
+                    <div class="inst-links">
+                        <button type="button" class="instrument-manual-link inst-history-toggle" aria-expanded="false"><i class="ph ph-wrench" aria-hidden="true"></i>維修紀錄</button>
+                        ${/^https?:\/\/[^\s]+$/i.test(manual) ? `<a class="instrument-manual-link" href="${escapeHtml(manual)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()"><i class="ph ph-book-open" aria-hidden="true"></i>使用手冊<span class="sr-only">：${name}，開啟新分頁</span></a>` : ''}
+                    </div>`;
+            } },
+            { className: 'inst-properties', render: row => this.instrumentAssets(row, properties, term) },
+            { className: 'hide-mobile', render: row => escapeHtml(row.Location || '-') },
+            { className: 'hide-mobile', render: row => escapeHtml(row.Vendor_Info || '-') },
+            { className: 'hide-mobile', render: row => escapeHtml(this.getMemberName(row.Manager_ID)) }
         ];
         if (isAdmin) {
-            columns.push({ width: '80px', align: 'center', render: row => `<button type="button" aria-label="編輯${escapeHtml(row.Name)}" data-id="${escapeHtml(row.Instrument_ID)}" onclick="event.stopPropagation(); app.openInstModal(this.dataset.id)" class="btn btn-sm btn-secondary">編輯</button>` });
+            columns.push({ className: 'inst-edit', render: row => `<button type="button" aria-label="編輯${escapeHtml(row.Name)}" data-id="${escapeHtml(row.Instrument_ID)}" onclick="event.stopPropagation(); app.openInstModal(this.dataset.id)" class="btn btn-sm btn-secondary"><i class="ph ph-pencil-simple" aria-hidden="true"></i>編輯</button>` });
         }
 
         UI.renderTable({
@@ -200,57 +234,94 @@ export const instrumentsModule = {
         tr.after(subTr);
     },
 
-    // === Modal 內的產編標籤系統 ===
-    renderModalInstTags: function() {
-        const container = document.getElementById('Modal_Linked_Tags');
-        if (!container) return;
-
-        if (this.currentEditingInstTags.length === 0) {
-            container.innerHTML = '<div style="color: var(--text-muted); font-size: 0.9rem; padding: 20px; text-align: center; border: 1px dashed var(--border-color); border-radius: 8px;">目前無關聯的產編</div>';
-            return;
-        }
-
-        container.innerHTML = this.currentEditingInstTags.map(pid => {
-            const invItem = this.data.inventory.find(inv => inv.Property_ID === pid);
-            const propName = invItem ? invItem.Name : '未知財產名稱';
-
-            return `
-            <div class="inv-tag">
-                <span class="inv-tag-name">${escapeHtml(propName)}</span>
-                <span class="inv-tag-id">${escapeHtml(pid)}</span>
-                <button type="button" aria-label="解除關聯" class="inv-tag-remove ph ph-x" data-id="${escapeHtml(pid)}" onclick="app.removeModalInstTag(this.dataset.id)"></button>
-            </div>`;
-        }).join('');
+    // Mobile shows one section at a time. Both share the same draft on desktop.
+    showInstSection(id) {
+        const modal = document.getElementById('inst-modal');
+        modal.querySelectorAll('.inst-sections button').forEach(button => {
+            const active = button.getAttribute('aria-controls') === id;
+            button.setAttribute('aria-pressed', String(active));
+            document.getElementById(button.getAttribute('aria-controls')).classList.toggle('selected', active);
+        });
+        modal.querySelector('.modal-body').scrollTop = 0;
     },
 
-    removeModalInstTag(pid) {
-        this.currentEditingInstTags = this.currentEditingInstTags.filter(id => id !== pid);
+    renderModalInstTags() {
+        const container = document.getElementById('Modal_Linked_Tags');
+        const selected = new Set(this.currentEditingInstTags);
+        const saved = this.editingInstrument?.Linked_Property_IDs || [];
+        const ids = [...new Set([...saved, ...selected])];
+        // Restoring a link should keep the saved order, including after a new search.
+        this.currentEditingInstTags = ids.filter(id => selected.has(id));
+        document.querySelectorAll('#inst-modal .inst-count').forEach(el => el.textContent = selected.size);
+        const { properties } = assetIndex(this.data.inventory, []);
+        container.innerHTML = ids.map(pid => {
+            const item = properties.get(pid);
+            const removed = !selected.has(pid);
+            const action = removed ? '復原關聯' : '解除關聯';
+            const name = item ? item.Name || '未填登記名稱' : '清冊無對應資料';
+            const code = escapeHtml(pid);
+            return `<div class="inv-tag${removed ? ' removed' : ''}">
+                <div><strong>${escapeHtml(name)}</strong><small>${code}</small></div>
+                <button type="button" title="${action}" aria-label="${action}，${code}" class="inv-tag-remove" data-id="${code}" onclick="app.toggleInstTag(this)">
+                    ${removed ? '復原' : '<i class="ph ph-minus-circle" aria-hidden="true"></i>'}
+                </button>
+            </div>`;
+        }).join('') || '<p class="inst-no-matches">尚未關聯產編</p>';
+        const picker = document.getElementById('property-picker');
+        this.findPropertyTags(picker.value);
+    },
+
+    toggleInstTag(button) {
+        const id = button.dataset.id;
+        const selected = this.currentEditingInstTags;
+        const remove = selected.includes(id);
+        const container = document.getElementById('Modal_Linked_Tags');
+        const index = [...container.querySelectorAll('button')].indexOf(button);
+        if (remove) this.currentEditingInstTags = selected.filter(pid => pid !== id);
+        else selected.push(id);
         this.renderModalInstTags();
+        document.getElementById('inst-link-notice').textContent = `${id} ${remove ? '已移除' : '已復原'}，儲存後生效`;
+        const buttons = container.querySelectorAll('button');
+        (buttons[index] || buttons[buttons.length - 1] || document.getElementById('property-picker')).focus({preventScroll:true});
     },
 
     findPropertyTags(value) {
         const results = document.getElementById('property-results');
         results.replaceChildren();
-        const term = value.trim().toLowerCase();
+        const term = value.trim();
         if (!term) return;
-        const linked = new Set(this.data.instruments.filter(i => i.Instrument_ID !== this.editingInstrument?.Instrument_ID).flatMap(i => i.Linked_Property_IDs || []));
-        const matches = this.data.inventory.filter(item => item.Property_ID !== '_SETTINGS_' &&
-            [item.Property_ID, item.Name, item.Model].join(' ').toLowerCase().includes(term));
-        for (const item of matches.slice(0, 10)) {
+        const editing = this.editingInstrument?.Instrument_ID;
+        const { properties, owners } = assetIndex(this.data.inventory, this.data.instruments);
+        const selected = new Set(this.currentEditingInstTags);
+        const matches = [];
+        for (const [id, item] of properties) {
+            if (!matchesAsset(item, [], term)) continue;
+            const linked = (item.Linked_Instrument_ID && item.Linked_Instrument_ID !== editing)
+                || owners.get(id)?.some(i => i.Instrument_ID !== editing);
+            const reason = selected.has(id) ? '已加入' : linked ? '已關聯其他儀器' : '';
+            matches.push({ item, reason });
+        }
+        matches.sort((a, b) => Boolean(a.reason) - Boolean(b.reason));
+        for (const { item, reason } of matches) {
+            const id = item.Property_ID;
             const button = document.createElement('button');
             button.type = 'button';
-            button.className = 'asset-jump';
-            button.disabled = linked.has(item.Property_ID) || this.currentEditingInstTags.includes(item.Property_ID);
-            button.textContent = [item.Property_ID, item.Name, item.Location, button.disabled ? '已關聯' : '加入'].filter(Boolean).join(' · ');
+            button.disabled = Boolean(reason);
+            button.innerHTML = `<span>${escapeHtml(item.Name || '未填登記名稱')}<small>${escapeHtml([id, item.Location].filter(Boolean).join(' · '))}</small></span>
+                <span>${reason || '加入'}</span>`;
             button.onclick = () => {
-                this.currentEditingInstTags.push(item.Property_ID);
+                if (this.currentEditingInstTags.includes(id)) return;
+                this.currentEditingInstTags.push(id);
+                const picker = document.getElementById('property-picker');
+                picker.value = '';
                 this.renderModalInstTags();
-                document.getElementById('property-picker').value = '';
-                results.replaceChildren();
+                document.getElementById('inst-link-notice').textContent = id + ' 已加入，儲存後生效';
+                picker.focus();
             };
             results.append(button);
         }
-        if (!matches.length) results.textContent = '找不到符合的產編';
+        if (!matches.length) results.innerHTML = '<p class="inst-no-matches">找不到符合的產編</p>';
+        results.scrollTop = 0;
     },
 
     async deleteUnlinkedInstrument(id) {
@@ -297,39 +368,26 @@ export const instrumentsModule = {
         });
     },
 
-    // === 儀器狀態專用控制函式 ===
-    setInstActive: function(isActive) {
-        this.currentInstIsActive = isActive; // ★ Phase 2：改用狀態變數，移除字串布林轉換
-        const btnTrue = document.getElementById('btn-inst-active-true');
-        const btnFalse = document.getElementById('btn-inst-active-false');
-        
-        if (isActive) {
-            if(btnTrue) { 
-                btnTrue.classList.add('active-success'); 
-                btnTrue.innerHTML = '<i class="ph-fill ph-check-circle"></i> 正常運作'; 
-            }
-            if(btnFalse) { 
-                btnFalse.classList.remove('active-danger'); 
-                btnFalse.innerHTML = '<i class="ph ph-x-circle"></i> 報廢停用'; 
-            }
-        } else {
-            if(btnFalse) { 
-                btnFalse.classList.add('active-danger'); 
-                btnFalse.innerHTML = '<i class="ph-fill ph-x-circle"></i> 報廢停用'; 
-            }
-            if(btnTrue) { 
-                btnTrue.classList.remove('active-success'); 
-                btnTrue.innerHTML = '<i class="ph ph-check-circle"></i> 正常運作'; 
-            }
+    setInstActive(isActive) {
+        this.currentInstIsActive = isActive;
+        for (const active of [true, false]) {
+            document.getElementById('btn-inst-active-' + active).setAttribute('aria-pressed', String(active === isActive));
         }
+        this.updateInstUseNote();
     },
 
-    // === 更新 openInstModal (確保打開時按鈕顏色正確) ===
+    updateInstUseNote() {
+        const note = document.getElementById('inst-use-note');
+        const state = this.editingInstrument && this.currentInstIsActive
+            ? this.instrumentState({ ...this.editingInstrument, Is_Active: true }) : '';
+        note.textContent = state && state !== '正常運作' ? `使用狀態：${state}。使用限制依維修紀錄判定。` : '';
+    },
+
     openInstModal: function(id = null) {
         if (this.currentRole !== 'Admin') return;
         const modal = document.getElementById('inst-modal');
         const btnDel = document.getElementById('btn-del-i');
-        const inputs = document.querySelectorAll('#inst-modal input, #inst-modal select');
+        const inputs = modal.querySelectorAll('#inst-fields input, #inst-fields select');
         const inst = id ? this.data.instruments.find(x => x.Instrument_ID === id) : null;
 
         if (id && !inst) {
@@ -338,12 +396,15 @@ export const instrumentsModule = {
         }
         
         this.editingInstrument = inst;
-        document.getElementById('property-results').replaceChildren();
+        this.showInstSection('inst-fields');
+        document.getElementById('property-picker').value = '';
+        document.getElementById('inst-link-notice').textContent = '';
         this.fillMemberSelect('Manager_ID', inst?.Manager_ID || '');
         const locSelect = modal.querySelector('#Location');
         // ★ Phase 2：改用 constants.js 的 LOCATIONS 常數，不再動態從資料建構
         locSelect.innerHTML = '<option value="">請選擇區域</option>' + LOCATIONS.map(loc => `<option value="${loc}">${loc}</option>`).join('');
 
+        if (inst?.Location && !LOCATIONS.includes(inst.Location)) locSelect.add(new Option(inst.Location, inst.Location));
         inputs.forEach(el => el.value = '');
         
         if (id) {
@@ -376,6 +437,7 @@ export const instrumentsModule = {
         const manual = document.getElementById('Manual_Link');
         if (manual?.value.trim() && !/^https?:\/\/[^\s]+$/i.test(manual.value.trim())) {
             this.showNotification('手冊網址請使用完整的 https:// 或 http:// 連結。', 'error');
+            this.showInstSection('inst-fields');
             manual.focus();
             return;
         }
@@ -384,17 +446,13 @@ export const instrumentsModule = {
         // ★ 修復核心：強制手動將 ID 寫入，避免被過濾器漏掉
         payload.Instrument_ID = id;
 
-        // 抓取其他表單內容，略過 Property_ID、Instrument_ID 和 Is_Active（Is_Active 改用狀態變數）
-        document.querySelectorAll('#inst-modal input, #inst-modal select').forEach(el => {
-            if (el.id && el.id !== 'property-picker' && el.id !== 'Property_ID' && el.id !== 'Instrument_ID' && el.id !== 'Is_Active') {
-                payload[el.id] = el.value;
-            }
+        document.querySelectorAll('#inst-fields input:not([type="hidden"]), #inst-fields select').forEach(el => {
+            payload[el.id] = el.value;
         });
-        // ★ Phase 2：直接使用狀態變數，寫入原生 Boolean（不再依賴 hidden input 字串）
         payload.Is_Active = this.currentInstIsActive;
 
         // 寫入我們編輯好的標籤陣列
-        payload.Linked_Property_IDs = this.currentEditingInstTags;
+        payload.Linked_Property_IDs = [...this.currentEditingInstTags];
 
         const btn = document.getElementById('btn-save-i');
         btn.innerText = "儲存中...";
