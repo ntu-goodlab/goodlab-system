@@ -38,3 +38,15 @@ test('do not retain listeners on auth change or ever extend their grace period',
             assert.ok(!readPlan('User',page,options).has(key));
     }
 });
+
+test('only an active admin invoice lookup adds inventory and instrument data', () => {
+    for (const page of ['accounting', 'overview']) {
+        assert.ok(!readPlan('Admin', page).has('inventory'));
+        const plan = readPlan('Admin', page, { invoiceLookup: true });
+        assert.ok(plan.has('inventory') && plan.has('instruments'));
+        for (const role of ['User', 'Guest', 'Anonymous']) {
+            assert.deepEqual(readPlan(role, page, { invoiceLookup:true }), readPlan(role, page));
+        }
+    }
+    assert.ok(!readPlan('Admin', 'servers', { invoiceLookup:true }).has('inventory'));
+});

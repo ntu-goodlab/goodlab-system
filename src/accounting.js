@@ -3,7 +3,10 @@
  * Phase 4：從 script.js 抽出所有公積金報帳相關邏輯。
  */
 import { db, doc, runTransaction } from './firebase.js';
-import { escapeHtml, generateId, formatDateForInput, getMemberName } from './utils.js';
+import { escapeHtml, generateId, taipeiDay, getMemberName } from './utils.js';
+import { UI } from '../shared.js';
+import { clearList, filterButtons, pagedRows } from './record-list.js';
+import { ledgerRows, findLedgerRows, cleanDescription } from './ledger.js';
 import { showNotification, closeModal, fillPayerSelect } from './ui.js';
 import {
     calculateAccountingSummary,
@@ -11,8 +14,40 @@ import {
     normalizeAccountingSource
 } from './accounting-calculations.js';
 
-function cleanAccountingDescription(value) {
-    return String(value || '').replace(/^(?:🏧|💰)\s*/u, '');
+function updateYearOptions(select, rows) {
+    const current = select.value;
+    const years = new Set(rows.map(row => row.year));
+    if (current) years.add(current); // keep an active filter if its last matching row was edited
+    const sorted = [...years].sort().reverse().filter(year => year !== 'unknown');
+    if (years.has('unknown')) sorted.push('unknown');
+    const key = sorted.join(',');
+    if (select.dataset.years === key) return;
+    select.replaceChildren(new Option('全部年份', ''), ...sorted.map(year =>
+        new Option(year === 'unknown' ? '日期待確認' : year + ' 年', year)));
+    select.value = current;
+    select.dataset.years = key;
+}
+
+function accountingColumns() {
+    const placeholder = '<span class="list-muted">—</span>';
+    return [
+        { className: 'acc-date', render: row => row.date || '日期待確認' },
+        { className: 'acc-item', render: row =>
+            `<strong>${escapeHtml(row.description || '未填項目')}</strong><small>${escapeHtml(row.type)}</small>` },
+        { className: 'acc-amount', render: row => escapeHtml(row.amount) },
+        { className: 'acc-payer', render: row => escapeHtml(row.payer || '未指定') },
+        { className: 'acc-recharge', render: ({ item, waiting }) => item.Type !== 'School'
+            ? placeholder : waiting ? '<span class="acc-wait">未回沖</span>' : taipeiDay(item.Recharge_Date) || '日期待確認' },
+        { className: 'acc-payback', render: ({ item, debt }) => {
+            if (debt) return '<span class="acc-debt">未還款</span>';
+            if (item.Payer === 'Fund' || !item.Payback_Date) return placeholder;
+            const method = getPaybackMethod(item) === 'Cash' ? '現金' : '戶頭';
+            return `<span class="accounting-payback-display">${taipeiDay(item.Payback_Date) || '日期待確認'}<small>${method}</small></span>`;
+        }},
+        { className: 'acc-edit', render: ({ item, description }) =>
+            `<button type="button" class="btn btn-sm btn-secondary" data-id="${escapeHtml(item.Txn_ID)}"
+                onclick="app.openAccModal(this.dataset.id)" aria-label="編輯帳務 · ${escapeHtml(description)}">編輯</button>` }
+    ];
 }
 
 export const accountingModule = {
@@ -44,10 +79,7 @@ export const accountingModule = {
     },
 
     updateAccFilterUI: function() {
-        document.querySelectorAll('.filter-chip[data-acc-val]').forEach(btn => {
-            if (btn.dataset.accVal === this.accFilterStatus) btn.classList.add('active');
-            else btn.classList.remove('active');
-        });
+        filterButtons('#page-accounting [data-acc-val]', this.accFilterStatus, 'accVal');
     },
 
     // === 計算儀表板數字 (相容舊資料版) ===
@@ -84,86 +116,58 @@ export const accountingModule = {
 
     showDebtTransactions: function() {
         this.closeModal('debt-detail-modal');
-        this.setAccFilter('Debt');
-        const table = document.getElementById('acc-tbody');
-        const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        if (table) table.closest('.table-container')?.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
+        delete document.getElementById('acc-results').dataset.query;
+        this.resetAccountingFilters('Debt');
+        document.getElementById('acc-results').scrollIntoView({ block: 'start' });
+    },
+
+    resetAccountingFilters(status = 'All') {
+        document.getElementById('search-acc').value = '';
+        document.getElementById('acc-year').value = '';
+        this.setAccFilter(status);
     },
 
     renderAccounting: function() {
         const tbody = document.getElementById('acc-tbody');
-        const dashboard = document.querySelector('.dashboard-cards');
-        if(!tbody) return;
-
-        // ★ 防火牆：非 Admin 進入時，蓋上鎖頭並隱藏上方的金錢儀表板
+        if (!tbody) return;
+        const dashboard = document.querySelector('#page-accounting .dashboard-cards');
+        const year = document.getElementById('acc-year');
+        const search = document.getElementById('search-acc');
+        const status = this.realtimeLoadState.accounting;
+        dashboard.hidden = this.currentRole !== 'Admin' || status !== 'loaded';
         if (this.currentRole !== 'Admin') {
+            clearList('acc');
+            search.value = '';
+            year.value = '';
+            updateYearOptions(year, []);
+            this.accFilterStatus = 'All';
+            this.updateAccFilterUI();
             tbody.innerHTML = this.guestGuardHtml;
-            if (dashboard) dashboard.style.display = 'none'; 
             return;
         }
-
-        // Admin 進入時，顯示儀表板
-        if (dashboard) dashboard.style.display = 'grid'; 
-
-        const searchEl = document.getElementById('search-acc');
-        const term = searchEl ? searchEl.value.toLowerCase() : ''; 
+        if (status !== 'loaded') {
+            clearList('acc', status === 'error' ? '帳務讀取失敗，請在上方重試。' : '載入帳務中…');
+            tbody.replaceChildren();
+            return;
+        }
+        const rows = ledgerRows(this.data.accounting, this.data.members);
+        updateYearOptions(year, rows);
         const filter = this.accFilterStatus;
-
-        let filtered = this.data.accounting.filter(acc => {
-            const payerName = getMemberName(this.data.members, acc.Payer);
-            const text = (acc.Description + payerName + acc.Type).toLowerCase();
-            if (!text.includes(term)) return false;
-            const isDebt = (acc.Payer !== 'Fund' && !acc.Payback_Date && (acc.Type === 'School' || acc.Type === 'Lab'));
-            const isWait = (acc.Type === 'School' && !acc.Recharge_Date);
-            if (filter === 'Debt') return isDebt;
-            if (filter === 'Wait') return isWait;
-            return true;
+        const term = search.value.trim();
+        const filtered = findLedgerRows(rows, term, year.value, filter);
+        const active = term || year.value || filter !== 'All';
+        const page = pagedRows('acc', filtered, {
+            query: [term, year.value, filter],
+            label: active ? '篩選結果' : '全部收支',
+            clear: active && (() => this.resetAccountingFilters()),
+            cached: this.listCache?.accounting,
+            render: () => this.renderAccounting()
         });
-
-        filtered.sort((a, b) => new Date(b.Date) - new Date(a.Date));
-        if (filtered.length === 0) { tbody.innerHTML = '<tr><td colspan="8" class="empty">查無紀錄</td></tr>'; return; }
-
-        tbody.innerHTML = filtered.map(acc => {
-            const payerName = escapeHtml(getMemberName(this.data.members, acc.Payer));
-            const description = escapeHtml(cleanAccountingDescription(acc.Description));
-            const amt = parseFloat(acc.Amount);
-            const isFund = acc.Payer === 'Fund';
-            let statusIcon = '<i class="ph-fill ph-circle" style="color: var(--success); font-size:1.2rem;"></i>'; 
-            if (!isFund && !acc.Payback_Date) statusIcon = '<i class="ph-fill ph-circle" style="color: var(--danger); font-size:1.2rem;"></i>'; 
-            else if (acc.Type === 'School' && !acc.Recharge_Date) statusIcon = '<i class="ph-fill ph-circle" style="color: var(--warning); font-size:1.2rem;"></i>';
-            
-            const dateRecharge = acc.Recharge_Date ? formatDateForInput(acc.Recharge_Date) : `<span class="date-empty">等待</span>`;
-            const paybackMethodLabel = getPaybackMethod(acc) === 'Cash' ? '現金' : '戶頭';
-            const datePayback = isFund
-                ? `<span class="date-empty">-</span>`
-                : (acc.Payback_Date
-                    ? `<span class="accounting-payback-display">${formatDateForInput(acc.Payback_Date)}<small>${paybackMethodLabel}</small></span>`
-                    : `<span style="color:#dc3545">未還款</span>`);
-            const showRecharge = (acc.Type !== 'School') ? '<span class="date-empty">-</span>' : dateRecharge;
-
-            return `
-            <tr data-id="${escapeHtml(acc.Txn_ID)}" onclick="app.openAccModal(this.dataset.id)" style="cursor:pointer">
-                <td style="text-align:center; font-size:1.2rem;">${statusIcon}</td>
-                <td>${formatDateForInput(acc.Date).substring(5)}</td> <td>
-                    <div class="mobile-truncate" title="${description}">${description}</div>
-                    <br><small style="color:#888">${this.getAccTypeName(acc.Type)}</small>
-                    <small class="account-mobile">${isFund ? '公積金' : payerName + ' · ' + datePayback}${acc.Type === 'School' ? ' · 回沖 ' + showRecharge : ''}</small>
-                </td>
-                <td style="text-align:right; font-weight:bold;" class="${amt >= 0 ? 'amount-pos' : 'amount-neg'}">${amt}</td>
-                <td class="hide-mobile">${payerName}</td>
-                <td class="hide-mobile">${showRecharge}</td>
-                <td class="hide-mobile">${datePayback}</td>
-                <td style="text-align:center;"><button type="button" class="btn btn-sm btn-secondary" aria-label="編輯帳務"><i class="ph ph-pencil-simple" aria-hidden="true"></i></button></td>
-            </tr>`;
-        }).join('');
-    },
-
-    getAccTypeName: function(type) {
-        if(type === 'School') return '<i class="ph ph-buildings"></i> 報帳';
-        if(type === 'Lab') return '<i class="ph ph-flask"></i> 內帳';
-        if(type === 'Income' || type === 'Deposit') return '<i class="ph ph-download-simple"></i> 匯入';
-        if(type === 'Withdraw' || type === 'Withdrawal') return '<i class="ph ph-money"></i> 提款';
-        return type;
+        UI.renderTable({
+            containerId: 'acc-tbody', data: page, columns: accountingColumns(),
+            emptyMessage: active ? '查無符合條件的收支' : '尚無收支紀錄',
+            onRowClick: row => this.openAccModal(String(row.item.Txn_ID || ''))
+        });
     },
 
     openAccModal: function(id = null) {
@@ -171,9 +175,9 @@ export const accountingModule = {
         const modal = document.getElementById('acc-modal');
         const btnDel = document.getElementById('btn-del-a');
         const inputs = document.querySelectorAll('#acc-modal input, #acc-modal select, #acc-modal textarea');
-        const acc = id ? this.data.accounting.find(x => x.Txn_ID === id) : null;
+        const acc = id ? this.data.accounting.find(x => String(x.Txn_ID) === id) : null;
 
-        if (id && !acc) {
+        if (id !== null && !acc) {
             showNotification('找不到該筆帳務紀錄，請重新整理頁面。', 'error');
             return;
         }
@@ -189,13 +193,14 @@ export const accountingModule = {
             if (btnDel) btnDel.classList.remove('hidden');
             
             document.getElementById('Txn_ID').value = acc.Txn_ID;
-            document.getElementById('Acc_Type').value = acc.Type;
-            document.getElementById('Acc_Date').value = formatDateForInput(acc.Date);
-            document.getElementById('Acc_Description').value = cleanAccountingDescription(acc.Description);
+            document.getElementById('Acc_Type').value = acc.Type === 'Deposit' ? 'Income'
+                : acc.Type === 'Withdrawal' ? 'Withdraw' : acc.Type;
+            document.getElementById('Acc_Date').value = taipeiDay(acc.Date);
+            document.getElementById('Acc_Description').value = cleanDescription(acc.Description);
             document.getElementById('Acc_Amount').value = acc.Amount;
             document.getElementById('Acc_Payer').value = acc.Payer;
-            document.getElementById('Recharge_Date').value = formatDateForInput(acc.Recharge_Date);
-            document.getElementById('Payback_Date').value = formatDateForInput(acc.Payback_Date);
+            document.getElementById('Recharge_Date').value = taipeiDay(acc.Recharge_Date);
+            document.getElementById('Payback_Date').value = taipeiDay(acc.Payback_Date);
             document.getElementById('Invoice_Link').value = acc.Invoice_Link || '';
             document.getElementById('Acc_Remark').value = acc.Remark || '';
             this.setFundSource(normalizeAccountingSource(acc.Fund_Source));
@@ -203,17 +208,15 @@ export const accountingModule = {
         } else {
             document.getElementById('a-modal-title').innerText = "新增帳務";
             if (btnDel) btnDel.classList.add('hidden');
-            const now = new Date();
             document.getElementById('Txn_ID').value = generateId('ACC');
-            document.getElementById('Acc_Date').value = formatDateForInput(new Date());
+            document.getElementById('Acc_Date').value = taipeiDay(new Date());
             document.getElementById('Acc_Type').value = 'School';
             document.getElementById('Acc_Payer').value = 'Fund';
             this.setFundSource('Bank');
             this.setPaybackMethod('Bank');
         }
         
-        this.handleAccTypeChange();
-        this.handleAccPayerChange();
+        this.handleAccTypeChange(Boolean(acc));
         if (modal) modal.classList.remove('hidden');
     },
 
@@ -248,28 +251,22 @@ export const accountingModule = {
     },
 
     // === UI 連動：類型改變時 ===
-    handleAccTypeChange: function() {
+    handleAccTypeChange: function(openingExisting = false) {
         const type = document.getElementById('Acc_Type').value;
         const divRecharge = document.getElementById('grp-recharge');
         const payerSelect = document.getElementById('Acc_Payer');
         const descInput = document.getElementById('Acc_Description');
         
         // 只有 School 需要回沖日期
-        divRecharge.style.visibility = (type === 'School') ? 'visible' : 'hidden';
+        divRecharge.hidden = type !== 'School';
 
-        // ★ 自動化防呆：提款或匯入時，自動填寫名稱
-        if (type === 'Withdraw') {
-            descInput.value = "銀行提款";
-            this.setFundSource('Bank');
-        } else if (type === 'Income') {
-            descInput.value = "匯入公積金";
-            // Income 不強制設為 Bank，讓 User 可以自己選 Bank 或 Cash
-        } else {
-            // 切換回報帳/內帳時，清空預設字
-            if (["銀行提款", "匯入公積金", "🏧 銀行提款", "💰 匯入公積金"].includes(descInput.value)) {
-                descInput.value = "";
-            }
+        // Preserve original descriptions when opening a historical transaction.
+        if (!openingExisting) {
+            if (type === 'Withdraw') descInput.value = '銀行提款';
+            else if (type === 'Income') descInput.value = '匯入公積金';
+            else if (['銀行提款', '匯入公積金'].includes(cleanDescription(descInput.value))) descInput.value = '';
         }
+        if (type === 'Withdraw') this.setFundSource('Bank');
 
         // ★ 核心修復：提款或匯入，強制 Payer 鎖定為 Fund (公積金)
         if (type === 'Withdraw' || type === 'Income') {

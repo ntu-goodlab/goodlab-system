@@ -20,6 +20,9 @@ export function readPlan(role, page, options = {}) {
         if (page === 'overview') names.add('logs').add('instruments').add('accounting');
         if (page === 'duty' || page === 'duty-history') names.add('duty_directory').add('duty_events');
         if (page === 'accounting') names.add(member).add('accounting');
+        if (options.invoiceLookup && ['overview', 'accounting'].includes(page)) {
+            names.add('instruments').add('inventory');
+        }
         if (page === 'routine') names.add('routines').add('bulletins');
         if (page === 'employment') names.add(member).add('projects').add('employments');
         if (page === 'members' && options.migration) {

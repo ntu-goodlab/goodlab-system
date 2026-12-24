@@ -74,6 +74,26 @@ if (['carryover', 'completed'].includes(dutyState)) {
         status: dutyState === 'completed' ? 'submitted' : 'pending', submitted: dutyState === 'completed', cleaning: {}, supplies: {}, note: '示範：上週輪值紀錄' }];
 }
 if (new URLSearchParams(location.search).get('empty') === '1') { fixtures.projects = []; fixtures.employments = []; }
+// Opt-in long history to exercise pagination without connecting to a real ledger.
+if (new URLSearchParams(location.search).get('history') === '1') {
+    Object.assign(fixtures.accounting[0], { Amount:74000, Date:shiftDutyDateKey(week, -1440) });
+    const purchases = ['光學平台零件', '標籤紙與列印耗材', '真空管路維修', '氮氣鋼瓶', '無塵手套', '移液器校正', '探針台維修', '電源供應器', '防靜電耗材'];
+    for (let i = 1; i <= 69; i++) {
+        const date = shiftDutyDateKey(week, -i * 20);
+        fixtures.accounting.push(i === 69 ? {
+            Txn_ID:'A-H69', Type:'Withdraw', Date:date, Description:'提領零用金', Payer:'Fund', Amount:25000
+        } : {
+            Txn_ID: 'A-H' + i, Date: date, Type: i % 3 ? 'School' : 'Lab',
+            Description: purchases[i % purchases.length], Payer: i % 4 ? 'preview-a' : 'preview-b',
+            Amount: -[480, 360, 1250, 700, 60, 840, 980, 1290, 300][i % purchases.length],
+            Payback_Date: i % 5 ? shiftDutyDateKey(date, 7) : '',
+            Recharge_Date: i % 3 && i % 4 ? shiftDutyDateKey(date, 10) : '',
+            Payback_Method: i % 2 ? 'Cash' : 'Bank'
+        });
+        fixtures.logs.push({ Log_ID:'H' + i, Date_Reported:date, Date_Resolved:shiftDutyDateKey(date, 3),
+            Status:'Closed', Instrument_ID:'區域環境', Problem_Desc: '例行檢修 ' + i, Solution:'已完成檢查', Owner_ID:'preview-a' });
+    }
+}
 if (approvedPreview) {
     {
         members.push({Student_ID:'preview-test177', Name_Ch:'測試同學', Google_UID:'preview-labtest',

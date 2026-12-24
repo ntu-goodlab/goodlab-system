@@ -6,6 +6,8 @@
  */
 
 // === 基礎設施 ===
+import './record-list.css';
+import { setupTableSort } from './record-list.js';
 import { db, collection, onSnapshot, doc, deleteDoc, query, where } from './firebase.js';
 import { showNotification, closeModal, populateLocationSelects, fillMemberSelect, fillPayerSelect, copyEmail } from './ui.js';
 import { generateId, formatDateForInput, getMemberName, calculateGrade } from './utils.js';
@@ -59,6 +61,8 @@ const app = {
     deferredStops: new Map(),
     activePage: 'welcome',
     realtimeLoadState: {},
+    listCache: {},
+    invoiceLookup: false,
     realtimeProfile: 'Anonymous',
     modalReturnFocus: new Map(),
 
@@ -91,11 +95,11 @@ const app = {
             <ul style="margin-top: 10px; padding-left: 20px; line-height: 1.6;">
                 <li><strong>跨系統關聯 (產編綁定)：</strong>編輯儀器時，右側可檢視並管理關聯之「學校財產編號」。一項儀器可包含多個產編（多對一架構）。</li>
                 <li><strong>資料獨立性：</strong>解除產編綁定或刪除儀器時，產編原本的「物理位置 (實驗區域)」將被保留，不會被強制清空。</li>
-                <li><strong>維修履歷整合：</strong>於列表中直接點擊任意儀器列，下方將即時展開該機台之歷史維修清單。</li>
+                <li>按「維修紀錄」查看這台儀器的問題、處理進度和結案狀態。點選其中一筆可看詳細內容。</li>
             </ul>`,
         'logs': `
             <h3 style="color: var(--primary); border-bottom: 2px solid var(--border-color); padding-bottom: 8px; margin-bottom: 12px;">維修紀錄與除錯知識庫</h3>
-            <p style="margin-bottom: 10px;">追蹤設備異常與維護進度，並作為未來交接之技術參考指南。</p>
+            <p style="margin-bottom: 10px;">預設顯示待處理案件。要查歷史紀錄，請選「全部」或「已結案」，再輸入儀器或問題關鍵字。</p>
             <ul style="margin-top: 10px; padding-left: 20px; line-height: 1.6;">
                 <li>直接選擇儀器，或先依區域縮小範圍。一般報修不必調整優先順序，急件可另外標記。</li>
                 <li>點待處理可補充進度。選結案日期或按「今天結案」，再按「儲存並結案」。</li>
@@ -103,15 +107,12 @@ const app = {
             </ul>`,
         'accounting': `
             <h3 style="color: var(--primary); border-bottom: 2px solid var(--border-color); padding-bottom: 8px; margin-bottom: 12px;">公積金報帳系統</h3>
-            <p style="margin-bottom: 10px;">監控銀行帳戶餘額、實驗室現金水位與代墊款項核銷進度。</p>
+            <p style="margin-bottom: 10px;">收支依日期由新到舊排列，每頁 25 筆。可在清單上方或下方跳頁。</p>
             <ul style="margin-top: 10px; padding-left: 20px; line-height: 1.6;">
-                <li><strong>帳務燈號警示：</strong>
-                    <ul>
-                        <li><span style="color: var(--danger); font-weight: 600;">紅燈 (待還款)：</span>成員代墊款項，實驗室尚未以現金或匯款償還。</li>
-                        <li><span style="color: var(--warning); font-weight: 600;">黃燈 (待回沖)：</span>已送出報帳程序，等待學校經費撥入銀行帳戶。</li>
-                    </ul>
-                </li>
-                <li><strong>自動化防呆：</strong>輸入金額時一律填寫「正數」。系統將依據交易類型 (如：報帳、提款) 自動判斷並計算正負值。</li>
+                <li>依年份、收支狀態及關鍵字篩選，選「清除篩選」可回到所有年份。上方餘額與待還款金額維持全帳本合計。</li>
+                <li>「未還款」是尚未償還的成員代墊款，「未回沖」是等待學校撥款的報帳。兩種狀態可能同時出現。</li>
+                <li>填寫收支時，展開「查維修產編與登記名稱」，用儀器俗稱或型號搜尋，即可複製產編及登記名稱。</li>
+                <li>新增收支時請輸入正數，系統會依類型決定正負號。</li>
             </ul>`,
         'inventory': `
             <h3 style="color: var(--primary); border-bottom: 2px solid var(--border-color); padding-bottom: 8px; margin-bottom: 12px;">產編</h3>
@@ -119,7 +120,7 @@ const app = {
             <ul style="margin-top: 10px; padding-left: 20px; line-height: 1.6;">
                 <li><strong>匯入 Excel 規範與必要欄位：</strong>
                     <br>請直接上傳學校提供之 Excel 原檔。系統會自動略過前 6 行表頭。</li>
-                <li><strong>盤點流程：</strong>Admin 開放盤點後，User 可點擊列表左側的燈號來切換「已盤/未盤」。</li>
+                <li>管理員開放盤點後，核對區域和細項位置，再按「未盤點」標記完成。點「已盤點」可撤銷自己的勾選。</li>
                 <li><strong>匯出功能：</strong>盤點完成後可匯出完整的 Excel 清冊。</li>
             </ul>`,
         'duty': `
@@ -390,9 +391,12 @@ const app = {
             Admin: ['members', 'instruments', 'logs', 'inventory', 'duty_records', 'accounting', 'routines', 'bulletins', 'projects', 'employments']
         };
         const changed = this.realtimeProfile !== profile;
-        if (changed) this.migrationOpen = false;
+        if (changed) {
+            this.migrationOpen = false;
+            this.invoiceLookup = false;
+        }
         const allowed = this.approvedAccessEnabled
-            ? readPlan(profile, this.activePage, {migration: this.migrationOpen,
+            ? readPlan(profile, this.activePage, {migration: this.migrationOpen, invoiceLookup: this.invoiceLookup,
                 invited: this.assistanceRows().some(r=>r.status==='pending' && r.to_student===this.currentMember?.Student_ID && r.week===this._getDutyWeekId())})
             : new Set(allowedByProfile[profile] || []);
         const config = this.getRealtimeConfig();
@@ -411,6 +415,7 @@ const app = {
                 this.realtimeUnsubscribers.delete(name);
                 this.realtimeTokens?.delete(name);
                 delete this.realtimeLoadState[name];
+                delete this.listCache[name];
                 this.data[config[name].dataKey] = [];
                 if (config[name].dataKey === 'members') this.membersLoaded = false;
             } else this.deferredStops.delete(name);
@@ -429,8 +434,10 @@ const app = {
             this.realtimeTokens.set(name, token);
             const source = item.source ? item.source() : collection(db, item.collectionName || name);
             this.realtimeLoadState[name] = 'loading';
-            const unsubscribe = onSnapshot(source, snapshot => {
+            const showCache = ['accounting', 'logs'].includes(name);
+            const unsubscribe = onSnapshot(source, { includeMetadataChanges: showCache }, snapshot => {
                 if (this.realtimeTokens.get(name) !== token) return;
+                if (showCache) this.listCache[name] = Boolean(snapshot.metadata?.fromCache);
                 this.realtimeLoadState[name] = 'loaded';
                 this.data[item.dataKey] = item.single ? (snapshot.exists() ? [snapshot.data()] : []) : snapshot.docs.map(document => item.withId ? ({ _id: document.id, ...document.data() }) : document.data());
                 item.onData();
@@ -547,6 +554,7 @@ const app = {
                         if (target) target.focus();
                     });
                 } else if (!isOpen && this.modalReturnFocus.has(modal.id)) {
+                    if (modal.id === 'acc-modal') document.getElementById('invoice-assets').open = false;
                     const trigger = this.modalReturnFocus.get(modal.id);
                     this.modalReturnFocus.delete(modal.id);
                     if (trigger && document.contains(trigger)) trigger.focus();
@@ -571,21 +579,8 @@ const app = {
     // --- 初始化 ---
     init: function() {
         this.populateLocationSelects();
-        document.querySelectorAll('th[onclick]').forEach(header => {
-            const button = document.createElement('button');
-            button.type = 'button'; button.className = 'table-sort';
-            button.textContent = header.textContent;
-            button.setAttribute('onclick', header.getAttribute('onclick'));
-            button.addEventListener('click', () => {
-                const handler = button.getAttribute('onclick');
-                const state = handler.includes('sortInventory') ? this.invSortState
-                    : handler.includes('sortLogs') ? this.logSortState : this.sortState;
-                const next = state.direction === 'asc' ? 'ascending' : 'descending';
-                header.closest('table').querySelectorAll('th[aria-sort]').forEach(item => item.removeAttribute('aria-sort'));
-                header.setAttribute('aria-sort', next);
-            });
-            header.removeAttribute('onclick'); header.replaceChildren(button);
-        });
+        setupTableSort('.inst-table', this.sortState, () => this.renderInstruments());
+        setupTableSort('#inv-table', this.invSortState, () => this.renderInventory());
         this.setupModalEvents();
         this.updateFilterUI();
         this.updateAccFilterUI();

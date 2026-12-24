@@ -1,12 +1,8 @@
 import { getDutyWeekId } from './duty-schedule.js';
 import { shiftDutyDateKey as shift } from './duty-history.js';
 
-export function day(value) {
-    if (!value) return '';
-    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
-    const time = new Date(value).getTime();
-    return Number.isFinite(time) ? new Date(time + 8 * 3600000).toISOString().slice(0, 10) : '';
-}
+import { taipeiDay as day } from './utils.js';
+export { day };
 
 export function weeklyData({ logs = [], routines = [], accounting = [], duty_records = [] }, previous, now = new Date()) {
     const monday = getDutyWeekId(now);

@@ -7,7 +7,8 @@ import { assetIndex, matchesAsset } from './asset-search.js';
  */
 import { db, doc, runTransaction } from './firebase.js';
 import { LOCATIONS } from './constants.js';
-import { generateId, formatDateForInput, escapeHtml } from './utils.js';
+import { generateId, escapeHtml, taipeiDay } from './utils.js';
+import { resultCount } from './record-list.js';
 import { UI } from '../shared.js';
 
 export const instrumentsModule = {
@@ -35,11 +36,21 @@ export const instrumentsModule = {
         }
     },
 
+    updateInvoiceLookup() {
+        const active = this.currentRole === 'Admin' && document.getElementById('invoice-assets').open
+            && !!document.getElementById('invoice-query').value.trim();
+        if (this.approvedAccessEnabled && active !== !!this.invoiceLookup) {
+            this.invoiceLookup = active;
+            this.syncRealtimeListeners(this.currentRole);
+        }
+        this.renderInvoiceAssets();
+    },
+
     renderInvoiceAssets() {
         const target = document.querySelector('#invoice-assets > div');
         const query = document.getElementById('invoice-query').value.trim();
         target.replaceChildren();
-        if (!query || this.currentRole !== 'Admin') return;
+        if (!query || this.currentRole !== 'Admin' || !document.getElementById('invoice-assets').open) return;
         const states = [this.realtimeLoadState.inventory, this.realtimeLoadState.instruments];
         if (!states.every(state => state === 'loaded')) {
             target.textContent = states.includes('error') ? '設備或產編讀取失敗，請重試。' : '載入中…';
@@ -56,17 +67,6 @@ export const instrumentsModule = {
         target.innerHTML = rows.join('') || '查無產編，請改用登記名稱、型號或位置查詢。';
     },
 
-    // === 儀器排序切換 ===
-    sortInstruments: function(key) {
-        if (this.sortState.key === key) {
-            this.sortState.direction = this.sortState.direction === 'asc' ? 'desc' : 'asc';
-        } else {
-            this.sortState.key = key;
-            this.sortState.direction = 'asc';
-        }
-        this.renderInstruments();
-    },
-
     // === 1. 儀器渲染 ===
     renderInstruments: function() {
         const tbody = document.getElementById('inst-tbody');
@@ -77,6 +77,7 @@ export const instrumentsModule = {
         extra.querySelector('div').replaceChildren();
         this.renderInvoiceAssets();
         if (!['Admin', 'User'].includes(this.currentRole)) {
+            resultCount('inst', '');
             tbody.innerHTML = this.guestGuardHtml;
             return;
         }
@@ -102,6 +103,16 @@ export const instrumentsModule = {
                 ids.some(id => matchesAsset(properties.get(id) || {Property_ID:id}, [inst], term)));
         });
 
+        const scope = [this.realtimeLoadState.instruments, this.realtimeLoadState.inventory];
+        const summary = scope.includes('error') ? '設備或產編讀取失敗，請在上方重試。'
+            : scope.includes('loading') ? '載入儀器與產編中…'
+            : `儀器 ${filtered.length} 台` + (unlinked.length ? ` · 未關聯產編 ${unlinked.length} 筆` : '');
+        resultCount('inst', summary, (term || locFilter) && (() => {
+            document.getElementById('search-inst').value = '';
+            document.getElementById('filter-inst-location').value = '';
+            this.renderInstruments();
+        }));
+
         const sortKey = this.sortState.key;
         const dir = this.sortState.direction === 'asc' ? 1 : -1;
         filtered.sort((a, b) => {
@@ -112,19 +123,20 @@ export const instrumentsModule = {
 
         const columns = [
                 { 
-                    width: '80px', align: 'center', 
+                    width: '114px', align: 'center',
                     render: row => {
                         const title = equipmentState(row, this.data.logs, this.realtimeLoadState.logs === 'loaded' && (!this.approvedAccessEnabled || this.activeLogScope === 'All'));
                         const color = ['正常運作','可使用（追蹤中）'].includes(title) ? 'var(--success)' : 'var(--danger)';
-                        return `<span class="instrument-status" style="color:${color}"><i class="ph-fill ph-circle" aria-hidden="true"></i>${title}</span>`;
+                        return `<span class="instrument-status" style="color:${color}"><span class="log-status-dot" aria-hidden="true"></span>${title}</span>`;
                     } 
                 },
                 { 
                     render: row => {
-                        let html = `<strong>${escapeHtml(row.Name)}</strong>`;
+                        let html = `<strong>${escapeHtml(row.Name)}</strong><div class="inst-links">
+                            <button type="button" class="instrument-manual-link inst-history-toggle" aria-expanded="false"><i class="ph ph-wrench" aria-hidden="true"></i>維修紀錄</button>`;
                         const manualUrl = /^https?:\/\/[^\s]+$/i.test(String(row.Manual_Link || '').trim()) ? String(row.Manual_Link).trim() : '';
                         if (manualUrl) html += `<a class="instrument-manual-link" href="${escapeHtml(manualUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()"><i class="ph ph-book-open" aria-hidden="true"></i>使用手冊<span class="sr-only">：${escapeHtml(row.Name)}，開啟新分頁</span></a>`;
-                        html += `<details class="instrument-contact-mobile"><summary>負責人與聯絡資訊</summary><p>負責人：${escapeHtml(this.getMemberName(row.Manager_ID) || '尚未指定')}</p><p>廠商：${escapeHtml(row.Vendor_Info || '尚未填寫')}</p></details>`;
+                        html += `</div><details class="instrument-contact-mobile" onclick="event.stopPropagation()"><summary>負責人與聯絡資訊</summary><p>負責人：${escapeHtml(this.getMemberName(row.Manager_ID) || '尚未指定')}</p><p>廠商：${escapeHtml(row.Vendor_Info || '尚未填寫')}</p></details>`;
                         if (row.Linked_Property_IDs && row.Linked_Property_IDs.length > 0) {
                             for (const id of row.Linked_Property_IDs) {
                                 const item = properties.get(id);
@@ -140,7 +152,7 @@ export const instrumentsModule = {
                 { width: '120px', className: 'hide-mobile', render: row => escapeHtml(this.getMemberName(row.Manager_ID)) }
         ];
         if (isAdmin) {
-            columns.push({ width: '80px', align: 'center', render: row => `<button type="button" aria-label="編輯${escapeHtml(row.Name)}" onclick="event.stopPropagation(); app.openInstModal('${escapeHtml(row.Instrument_ID)}')" class="btn btn-sm btn-secondary"><i class="ph ph-pencil-simple" aria-hidden="true"></i></button>` });
+            columns.push({ width: '80px', align: 'center', render: row => `<button type="button" aria-label="編輯${escapeHtml(row.Name)}" data-id="${escapeHtml(row.Instrument_ID)}" onclick="event.stopPropagation(); app.openInstModal(this.dataset.id)" class="btn btn-sm btn-secondary">編輯</button>` });
         }
 
         UI.renderTable({
@@ -150,69 +162,41 @@ export const instrumentsModule = {
             emptyMessage: unlinked.length ? "未找到儀器，下方有未關聯的產編。" : "查無符合的儀器資料",
             onRowClick: (rowData, tr) => this.toggleInstLogs(rowData, tr)
         });
+        document.querySelectorAll('#inst-tbody .inst-history-toggle').forEach(button => {
+            const tr = button.closest('tr');
+            button.onclick = () => this.toggleInstLogs(filtered[tr.dataset.index], tr);
+        });
     },
 
     // === 2. 點擊展開儀器維修歷史 (In-Memory Cache 實作) ===
     toggleInstLogs: function(instData, tr) {
-        // 如果已經展開了，就關閉它
-        const nextTr = tr.nextElementSibling;
-        if (nextTr && nextTr.classList.contains('sub-row')) {
-            nextTr.remove(); 
-            return;
-        }
-
-        // 關閉其他已展開的面板 (保持畫面乾淨)
-        document.querySelectorAll('.sub-row').forEach(el => el.remove());
+        const button = tr.querySelector('.inst-history-toggle');
+        const expanded = button.getAttribute('aria-expanded') === 'true';
+        const tbody = tr.parentElement;
+        tbody.querySelector('.sub-row')?.remove();
+        tbody.querySelector('.inst-history-toggle[aria-expanded=true]')?.setAttribute('aria-expanded', 'false');
+        if (expanded) return;
+        button.setAttribute('aria-expanded', 'true');
 
         // 從記憶體中過濾該儀器的所有 logs (零延遲、不消耗 Firebase 讀取數)
         const logs = this.data.logs.filter(log => log.Instrument_ID === instData.Instrument_ID)
-            .sort((a,b) => String(b.Date_Reported || '').localeCompare(String(a.Date_Reported || '')));
-        
-        // 組合子面板 HTML
-        let logsHtml = `<div style="padding: 15px; background: var(--bg-hover); border-radius: var(--radius-sm); border-left: 4px solid var(--primary); margin: 5px 0;">`;
-        
-        logsHtml += `<p>發現異常請先停止使用，記下發生時間與現象，聯絡${escapeHtml(instData.Manager_ID ? this.getMemberName(instData.Manager_ID) : '管理員')}，由管理員登錄維修。</p>`;
-        if (logs.length === 0) {
-            logsHtml += `<div style="color: var(--text-muted); font-size: 0.9rem;"><i class="ph ph-info"></i> 此儀器目前無任何維修紀錄。</div>`;
-        } else {
-            logsHtml += `<strong style="display:block; margin-bottom:10px; font-size:0.95rem; color:var(--primary);"><i class="ph ph-clock-counter-clockwise"></i> 歷史維修紀錄 (${logs.length} 筆)</strong>`;
-            
-            // ★ 加入 table-layout: fixed，並為欄位分配精準比例
-            logsHtml += `<table style="width:100%; font-size:0.9rem; margin:0; background: white; box-shadow: var(--shadow-sm); table-layout: fixed;">`;
-            // ★ 修改表頭：給解決方案加上 hide-mobile
-            logsHtml += `<tr style="background: #f1f5f9;">
-                <th style="padding: 8px; width: 100px;">日期</th>
-                <th style="padding: 8px; width: auto;">問題描述</th>
-                <th style="padding: 8px; width: 30%;" class="hide-mobile">解決方案</th>
-                <th style="padding: 8px; width: 80px; text-align: center;">狀態</th>
-            </tr>`;
-            
-            logs.sort((a,b) => new Date(b.Date_Reported) - new Date(a.Date_Reported)).forEach(log => {
-                const isClosed = log.Status === 'Closed';
-                const color = isClosed ? 'var(--success)' : 'var(--danger)';
-                const titleText = isClosed ? '已結案' : '待處理';
-                const statusIcon = `<span style="color: ${color};" title="${titleText}"><i class="ph-fill ph-circle" style="font-size:1.2rem;"></i></span>`;
-                
-                const dateFormatted = log.Date_Reported ? log.Date_Reported.split('T')[0].split(' ')[0] : '-';
-
-                // ★ 修改行資料：讓整行可點擊，加入 mobile-truncate 與 hide-mobile
-                logsHtml += `<tr style="cursor: pointer;" data-log="${escapeHtml(log.Log_ID)}" onclick="app.openLogModal(this.dataset.log, true)" title="點擊檢視詳細紀錄">
-                    <td style="padding: 8px; border-bottom: 1px solid var(--border-color);">${dateFormatted}</td>
-                    <td style="padding: 8px; border-bottom: 1px solid var(--border-color);">
-                        <div class="mobile-truncate" style="max-width: 150px;">${escapeHtml(log.Problem_Desc)}</div>
-                    </td>
-                    <td style="padding: 8px; border-bottom: 1px solid var(--border-color);" class="hide-mobile">${escapeHtml(log.Solution || '-')}</td>
-                    <td style="padding: 8px; border-bottom: 1px solid var(--border-color); text-align: center;">${statusIcon}</td>
-                </tr>`;
-            });
-            logsHtml += `</table>`;
-        }
-        logsHtml += `</div>`;
-
-        // 插入子列到表格中
+            .sort((a, b) => taipeiDay(b.Date_Reported).localeCompare(taipeiDay(a.Date_Reported)));
+        const loaded = this.realtimeLoadState.logs === 'loaded' && (!this.approvedAccessEnabled || this.activeLogScope === 'All');
         const subTr = document.createElement('tr');
         subTr.className = 'sub-row';
-        subTr.innerHTML = `<td colspan="6" style="padding: 0; border: none;">${logsHtml}</td>`;
+        const history = loaded ? logs.map(log => `
+            <button type="button" data-log="${escapeHtml(log.Log_ID)}" onclick="app.openLogModal(this.dataset.log, true)">
+                <span>${taipeiDay(log.Date_Reported) || '日期待確認'}</span>
+                <strong>${escapeHtml(log.Problem_Desc || '未填寫問題描述')}</strong>
+                <span class="${log.Status === 'Closed' ? 'is-closed' : 'is-open'}">${log.Status === 'Closed' ? '已結案' : '待處理'}</span>
+                ${log.Solution ? `<small>${escapeHtml(log.Solution)}</small>` : ''}
+            </button>`).join('') : '';
+        const empty = loaded ? '目前沒有維修紀錄' : this.realtimeLoadState.logs === 'error' ? '維修紀錄讀取失敗' : '載入維修紀錄中…';
+        subTr.innerHTML = `<td colspan="${tr.cells.length}"><div class="inst-history">
+            <p>發現異常請先停止使用，記下發生時間與現象，聯絡${escapeHtml(instData.Manager_ID ? this.getMemberName(instData.Manager_ID) : '管理員')}，由管理員登錄維修。</p>
+            <strong>${history ? '歷史維修紀錄 · ' + logs.length + ' 筆' : empty}</strong>
+            ${history}
+        </div></td>`;
         tr.after(subTr);
     },
 

@@ -73,7 +73,8 @@ export const routineModule = {
     getRoutineIntervalLabel: function(routine) {
         if (getRoutineScheduleType(routine) === 'one_time') return '一次性';
         const interval = getRoutineInterval(routine);
-        return `${interval.value} ${ROUTINE_UNIT_LABELS[interval.unit]}`;
+        const unit = ROUTINE_UNIT_LABELS[interval.unit];
+        return interval.value === 1 ? '每' + unit : `每 ${interval.value} ${unit === '月' ? '個月' : unit}`;
     },
 
     setRoutineFilter: function(filter) {
@@ -84,12 +85,12 @@ export const routineModule = {
 
     _routineToolbar() {
         const notices = this.routineFilter === 'notices';
-        return `<div class="board-toolbar">
-            <div class="routine-filter-tabs" role="group" aria-label="公告與行事">
-                <button type="button" class="routine-filter-tab" aria-pressed="${notices}" onclick="app.setRoutineFilter('notices')">公告</button>
-                <button type="button" class="routine-filter-tab" aria-pressed="${!notices}" onclick="app.setRoutineFilter('all')">行事</button>
+        return `<div class="list-toolbar board-toolbar">
+            <div class="list-modes" role="group" aria-label="公告與行事">
+                <button type="button" aria-pressed="${notices}" onclick="app.setRoutineFilter('notices')">公告</button>
+                <button type="button" aria-pressed="${!notices}" onclick="app.setRoutineFilter('all')">行事</button>
             </div>
-            <button type="button" class="btn btn-primary btn-sm" onclick="app.${notices ? 'openOverviewNoticeComposer' : 'openRoutineEditModal'}()">
+            <button type="button" class="btn btn-primary" onclick="app.${notices ? 'openOverviewNoticeComposer' : 'openRoutineEditModal'}()">
                 <i class="ph ph-plus" aria-hidden="true"></i>新增${notices ? '公告' : '行事'}
             </button>
         </div>${notices ? '' : `<div class="board-categories" role="group" aria-label="行事分類">
@@ -117,6 +118,10 @@ export const routineModule = {
             container.innerHTML = this._routineToolbar() + renderArchive(this.data, this.realtimeLoadState);
             return;
         }
+        if (this.realtimeLoadState.routines !== 'loaded') {
+            container.innerHTML = this._routineToolbar() + (this.realtimeLoadState.routines === 'error' ? '行事讀取失敗，請在上方重試。' : '載入行事中…');
+            return;
+        }
         this._renderRoutineOverview(container);
     },
 
@@ -126,13 +131,14 @@ export const routineModule = {
         const rows = routines.map(routine => {
             const category = normalizeRoutineCategory(routine.category);
             const completed = isCompletedOneTime(routine);
+            const oneTime = getRoutineScheduleType(routine) === 'one_time';
             const dueDate = parseLocalDate(routine.next_due);
             const todayDate = parseLocalDate(today);
             const daysUntil = dueDate ? Math.round((dueDate - todayDate) / 86400000) : null;
             const warningThreshold = 7;
             let statusClass = 'routine-status-ok';
             let statusIcon = 'ph-check-circle';
-            let statusText = '正常';
+            let statusText = '已排定';
 
             if (completed) {
                 statusClass = 'routine-status-completed';
@@ -163,8 +169,8 @@ export const routineModule = {
 
             return `<tr${completed ? ' class="routine-row-completed"' : ''}>
                 <td class="routine-complete-column">
-                    <input type="checkbox" aria-label="${completed ? `${safeName} 已完成` : `將 ${safeName} 標記為今天完成`}"
-                        ${completed ? 'checked disabled' : `data-id="${escapeHtml(routine._id)}" onchange="app.completeRoutine(this.dataset.id)"`}>
+                    <label><input type="checkbox" aria-label="${completed ? `${safeName} 已完成` : `將 ${safeName} 標記為今天完成`}"
+                        ${completed ? 'checked disabled' : `data-id="${escapeHtml(routine._id)}" onchange="app.completeRoutine(this.dataset.id)"`}></label>
                 </td>
                 <td class="routine-item-cell">
                     <span class="routine-category-label ${routineCategoryClass(category)}">${escapeHtml(category)}</span>
@@ -174,16 +180,17 @@ export const routineModule = {
                     ${routine.notes ? `<div class="routine-notes">${this._linkifyText(escapeHtml(routine.notes))}</div>` : ''}
                 </td>
                 <td class="routine-cycle-cell">${this.getRoutineIntervalLabel(routine)}</td>
-                <td class="date-cell">${escapeHtml(routine.last_done || '-')}</td>
-                <td class="date-cell">${escapeHtml(routine.next_due || '-')}</td>
+                <td class="date-cell routine-done${(!routine.last_done || oneTime) && !completed ? ' not-applicable' : ''}">${escapeHtml(routine.last_done || '—')}</td>
+                <td class="date-cell routine-due${completed ? ' not-applicable' : ''}">${escapeHtml(completed ? '—' : routine.next_due || '—')}</td>
                 <td class="routine-status-cell"><span class="${statusClass}"><i class="ph ${statusIcon}" aria-hidden="true"></i> ${statusText}</span></td>
-                <td><button type="button" class="btn btn-secondary btn-sm" aria-label="編輯 ${safeName}" data-id="${escapeHtml(routine._id)}" onclick="app.openRoutineEditModal(this.dataset.id)">編輯</button></td>
+                <td class="routine-edit"><button type="button" class="btn btn-secondary btn-sm" aria-label="編輯 ${safeName}" data-id="${escapeHtml(routine._id)}" onclick="app.openRoutineEditModal(this.dataset.id)">編輯</button></td>
             </tr>`;
         }).join('');
 
         container.innerHTML = `
             ${this._routineToolbar()}
-            ${routines.length ? `<div class="table-container"><table class="routine-table routine-overview-table">
+            <div class="list-results"><span role="status">行事 · 共 ${routines.length} 筆</span></div>
+            ${routines.length ? `<div class="table-container list-container"><table class="list-table routine-table routine-overview-table" aria-label="行事清單">
                     <colgroup>
                         <col class="routine-col-complete">
                         <col class="routine-col-item">
@@ -198,7 +205,7 @@ export const routineModule = {
                         <th>項目</th>
                         <th>執行方式</th>
                         <th>上次完成</th>
-                        <th>下次日期</th>
+                        <th>行事日期</th>
                         <th>狀態</th>
                         <th>操作</th>
                     </tr></thead>

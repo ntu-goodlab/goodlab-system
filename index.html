@@ -100,15 +100,17 @@
                     <div id="member-list" class="member-directory" aria-live="polite"></div>
                 </section>
 
-                <div id="equipment-modes" class="hidden" role="group" aria-label="儀器與產編">
+                <div id="equipment-modes" class="list-modes hidden" role="group" aria-label="儀器與產編">
                     <button type="button" onclick="app.switchTab('instruments')">設備查詢</button>
                     <button type="button" onclick="app.switchTab('inventory')">年度盤點</button>
                 </div>
-                <section id="page-instruments" class="page-section">
-                    <div class="action-bar">
-                        <div class="filters">
-                            <input type="text" id="search-inst" aria-label="搜尋儀器、產編、型號或位置" placeholder="俗稱、登記名稱、產編或型號" oninput="app.renderInstruments()">
-                            <select id="filter-inst-location" aria-label="依實驗區域篩選儀器" onchange="app.renderInstruments()">
+                <section id="page-instruments" class="page-section list-page">
+                    <div class="list-toolbar instrument-toolbar">
+                        <label class="list-search">
+                            <i class="ph ph-magnifying-glass" aria-hidden="true"></i>
+                            <input type="search" id="search-inst" aria-label="搜尋儀器、登記名稱、產編或型號" placeholder="搜尋儀器、登記名稱、產編或型號" oninput="app.renderInstruments()">
+                        </label>
+                        <select id="filter-inst-location" aria-label="依實驗區域篩選儀器" onchange="app.renderInstruments()">
                                 <option value="">所有區域</option>
                                 <option value="多腔體區">多腔體區</option>
                                 <option value="機房">機房</option>
@@ -117,17 +119,21 @@
                                 <option value="量測區">量測區</option>
                                 <option value="辦公區">辦公區</option>
                                 <option value="頂樓">頂樓</option>
-                            </select>
-                        </div>
-                        <button onclick="app.openInstModal()" class="btn btn-primary admin-only">新增儀器</button>
+                        </select>
+                        <button type="button" onclick="app.openInstModal()" class="btn btn-primary admin-only"><i class="ph ph-plus" aria-hidden="true"></i>新增儀器</button>
                     </div>
-                    <div class="table-container">
-                        <table>
+                    <div class="list-results" id="inst-results" tabindex="-1">
+                        <div><span id="inst-result-count" role="status" aria-live="polite"></span>
+                            <button type="button" class="list-clear" hidden>清除篩選</button>
+                        </div>
+                    </div>
+                    <div class="table-container list-container">
+                        <table class="list-table inst-table" aria-label="實驗室儀器">
                             <thead>
                                 <tr>
-                                    <th onclick="app.sortInstruments('Is_Active')" style="cursor:pointer; width:80px; text-align:center;">狀態 ⇅</th>
-                                    <th onclick="app.sortInstruments('Name')" style="cursor:pointer;">儀器名稱 ⇅</th>
-                                    <th style="width:120px;">區域</th>
+                                    <th data-sort="Is_Active" style="width:114px; text-align:center;">狀態</th>
+                                    <th data-sort="Name" style="cursor:pointer;">儀器名稱</th>
+                                    <th data-sort="Location" style="width:120px;">區域</th>
                                     <th class="hide-mobile" style="width:150px;">廠商資訊</th>
                                     <th class="hide-mobile" style="width:120px;">負責人</th>
                                     <th class="inst-actions-header" style="text-align:center; width:80px;">操作</th>
@@ -141,21 +147,27 @@
                     </details>
                 </section>
 
-                <section id="page-logs" class="page-section">
-                    <div class="action-bar logs-toolbar">
-                        <div class="filters">
-                            <input type="search" id="search-log" aria-label="搜尋儀器、維修問題或解決方案" placeholder="搜尋儀器、問題或解決方案" oninput="app.renderLogs()">
-                            <div class="filter-group" role="group" aria-label="維修狀態">
-                                <button class="btn-filter filter-chip" aria-pressed="false" data-val="All" onclick="app.setLogFilter('All')">全部</button>
-                                <button class="btn-filter filter-chip active" aria-pressed="true" data-val="Open" onclick="app.setLogFilter('Open')">待處理</button>
-                                <button class="btn-filter filter-chip" aria-pressed="false" data-val="Closed" onclick="app.setLogFilter('Closed')">已結案</button>
-                            </div>
+                <section id="page-logs" class="page-section list-page">
+                    <div class="list-toolbar logs-toolbar">
+                        <label class="list-search">
+                            <i class="ph ph-magnifying-glass" aria-hidden="true"></i>
+                            <input type="search" id="search-log" aria-label="搜尋儀器、問題、解決方案或人員" placeholder="搜尋儀器、問題、解決方案或人員" oninput="app.renderLogs()">
+                        </label>
+                        <div class="filter-group" role="group" aria-label="維修狀態">
+                            <button type="button" class="btn-filter filter-chip" aria-pressed="false" data-val="All" onclick="app.setLogFilter('All')">全部</button>
+                            <button type="button" class="btn-filter filter-chip active" aria-pressed="true" data-val="Open" onclick="app.setLogFilter('Open')">待處理</button>
+                            <button type="button" class="btn-filter filter-chip" aria-pressed="false" data-val="Closed" onclick="app.setLogFilter('Closed')">已結案</button>
                         </div>
-                        <button onclick="app.openLogModal()" class="btn btn-primary admin-only">回報問題</button>
+                        <button type="button" onclick="app.openLogModal()" class="btn btn-primary admin-only"><i class="ph ph-plus" aria-hidden="true"></i>回報問題</button>
                     </div>
-                    <p id="log-result-count" class="logs-result-count" role="status" aria-live="polite"></p>
-                    <div class="table-container logs-table-container">
-                        <table class="logs-table" aria-label="維修紀錄">
+                    <div class="list-results" id="log-results" tabindex="-1">
+                        <div><span id="log-result-count" role="status" aria-live="polite"></span>
+                            <button type="button" class="list-clear" hidden>清除篩選</button>
+                        </div>
+                        <nav class="list-pages" aria-label="維修紀錄上方分頁"></nav>
+                    </div>
+                    <div class="table-container list-container logs-table-container">
+                        <table class="list-table logs-table" aria-label="維修紀錄">
                             <thead>
                                 <tr>
                                     <th scope="col" class="log-status-cell">狀態</th>
@@ -170,74 +182,74 @@
                             <tbody id="log-tbody"></tbody>
                         </table>
                     </div>
+                    <nav class="list-pages list-footer" id="log-footer" aria-label="維修紀錄下方分頁"></nav>
                 </section>
 
-                <section id="page-accounting" class="page-section">
-                    <div class="dashboard-cards" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 15px; margin-bottom: 20px;">
-                        <div class="dashboard-card" style="display: flex; justify-content: space-between; align-items: center; border-left: 4px solid var(--primary);">
-                            <div>
-                                <div style="color:var(--secondary); font-size:0.85rem;">實驗室總水位</div>
-                                <div id="val-balance" style="font-size:1.6rem; font-weight:bold; color:var(--text-main);">...</div>
-                            </div>
-                            <div style="text-align: right; font-size: 0.8rem; color: var(--secondary); display:flex; flex-direction:column; gap:4px;">
-                                <div style="background: var(--bg-page); padding: 2px 8px; border-radius: 4px;"><i class="ph ph-bank"></i> 戶頭: <span id="val-bank" style="font-weight:600; color:var(--primary);">...</span></div>
-                                <div style="background: var(--bg-page); padding: 2px 8px; border-radius: 4px;"><i class="ph ph-money"></i> 現金: <span id="val-cash" style="font-weight:600; color:var(--success);">...</span></div>
-                            </div>
+                <section id="page-accounting" class="page-section list-page">
+                    <div class="dashboard-cards" hidden>
+                        <div class="dashboard-card ledger-balance">
+                            <div><span>公積金餘額</span><strong id="val-balance">—</strong></div>
+                            <dl>
+                                <dt>戶頭</dt><dd id="val-bank">—</dd>
+                                <dt>現金</dt><dd id="val-cash">—</dd>
+                            </dl>
                         </div>
-                        
                         <button type="button" class="dashboard-card dashboard-card-button" onclick="app.showDebtsDetail()" aria-describedby="debt-card-help">
-                            <div style="color:var(--danger); font-size:0.85rem; display:flex; justify-content:space-between;">待還代墊款 <i class="ph ph-hand-coins" style="font-size:1.1rem;"></i></div>
-                            <div id="val-payable" style="font-size:1.6rem; font-weight:bold; color:var(--danger);">...</div>
-                            <div id="debt-card-help" style="font-size:0.75rem; color:var(--secondary); margin-top:4px;">查看各成員待還款金額</div>
+                            <span>待還代墊款</span><strong id="val-payable">—</strong>
+                            <small id="debt-card-help">查看成員明細 <i class="ph ph-caret-right" aria-hidden="true"></i></small>
                         </button>
-
-                        <div class="dashboard-card accounting-portal-card">
-                            <div style="color:var(--warning); font-size:0.85rem; display:flex; justify-content:space-between;">待學校回沖 <i class="ph ph-arrow-square-out" style="font-size:1.1rem;"></i></div>
-                            <div id="val-receivable" style="font-size:1.6rem; font-weight:bold; color:var(--warning);">...</div>
-                            <a class="btn btn-secondary btn-sm accounting-portal-link" href="https://ntuacc.cc.ntu.edu.tw/acc/index.asp?campno=m&amp;idtype=3" target="_blank" rel="noopener noreferrer">
-                                開啟臺大帳務系統 <i class="ph ph-arrow-square-out" aria-hidden="true"></i>
-                            </a>
-                        </div>
+                        <a class="dashboard-card accounting-portal-card" href="https://ntuacc.cc.ntu.edu.tw/acc/index.asp?campno=m&amp;idtype=3" target="_blank" rel="noopener noreferrer">
+                            <span>待學校回沖</span><strong id="val-receivable">—</strong>
+                            <small>臺大帳務系統 <i class="ph ph-arrow-square-out" aria-hidden="true"></i></small>
+                        </a>
                     </div>
 
-                    <div class="action-bar">
-                        <div class="filters">
-                            <input type="text" id="search-acc" aria-label="搜尋帳務項目" placeholder="搜尋項目..." oninput="app.renderAccounting()">
-                            <div class="filter-group">
-                                <button class="btn-filter filter-chip active" data-acc-val="All" onclick="app.setAccFilter('All')">全部</button>
-                                <button class="btn-filter filter-chip" data-acc-val="Wait" onclick="app.setAccFilter('Wait')">未回沖</button>
-                                <button class="btn-filter filter-chip" data-acc-val="Debt" onclick="app.setAccFilter('Debt')">未還款</button>
-                            </div>
+                    <div class="list-toolbar ledger-toolbar">
+                        <label class="list-search">
+                            <i class="ph ph-magnifying-glass" aria-hidden="true"></i>
+                            <input type="search" id="search-acc" aria-label="搜尋項目、代墊人或金額" placeholder="搜尋項目、代墊人或金額" oninput="app.renderAccounting()">
+                        </label>
+                        <select id="acc-year" aria-label="收支年份" onchange="app.renderAccounting()"><option value="">全部年份</option></select>
+                        <div class="filter-group" role="group" aria-label="收支狀態">
+                            <button type="button" class="btn-filter filter-chip active" data-acc-val="All" onclick="app.setAccFilter('All')">全部狀態</button>
+                            <button type="button" class="btn-filter filter-chip" data-acc-val="Wait" onclick="app.setAccFilter('Wait')">未回沖</button>
+                            <button type="button" class="btn-filter filter-chip" data-acc-val="Debt" onclick="app.setAccFilter('Debt')">未還款</button>
                         </div>
-                        <button onclick="app.openAccModal()" class="btn btn-primary admin-only">新增收支</button>
+                        <button type="button" onclick="app.openAccModal()" class="btn btn-primary admin-only"><i class="ph ph-plus" aria-hidden="true"></i>新增收支</button>
                     </div>
-                    <div class="table-container">
-                        <table>
-                            <thead>
-                                <tr>
-                                    <th style="width:60px; text-align:center;">燈號</th>
-                                    <th>日期</th>
-                                    <th>項目名稱</th>
-                                    <th style="text-align:right">金額</th>
-                                    <th class="hide-mobile">代墊人</th>
-                                    <th class="hide-mobile">回沖</th>
-                                    <th class="hide-mobile">還款</th>
-                                    <th style="text-align:center; width:80px;">操作</th>
-                                </tr>
-                            </thead>
+                    <div class="list-results" id="acc-results" tabindex="-1">
+                        <div><span id="acc-result-count" role="status" aria-live="polite"></span>
+                            <button type="button" class="list-clear" hidden>清除篩選</button>
+                        </div>
+                        <nav class="list-pages" aria-label="公積金上方分頁"></nav>
+                    </div>
+                    <div class="table-container list-container">
+                        <table class="list-table ledger-table" aria-label="公積金收支紀錄">
+                            <thead><tr>
+                                <th scope="col" class="acc-date">收支日期</th>
+                                <th scope="col" class="acc-item">項目名稱</th>
+                                <th scope="col" class="acc-amount">金額（元）</th>
+                                <th scope="col" class="acc-payer">代墊人</th>
+                                <th scope="col" class="acc-recharge">回沖</th>
+                                <th scope="col" class="acc-payback">還款</th>
+                                <th scope="col" class="acc-edit">操作</th>
+                            </tr></thead>
                             <tbody id="acc-tbody"></tbody>
                         </table>
                     </div>
+                    <nav class="list-pages list-footer" id="acc-footer" aria-label="公積金下方分頁"></nav>
                 </section>
 
-                <section id="page-inventory" class="page-section">
-                    <div class="inventory-toolbar">
-                        <div class="inventory-filters">
-                            <input type="text" id="search-inv" aria-label="搜尋產編、儀器、型號或位置" placeholder="產編、儀器、型號或位置" oninput="app.renderInventory()" style="width:200px;">
-                            <select aria-label="盤點狀態" onchange="app.setInvFilter(this.value)">
+                <section id="page-inventory" class="page-section list-page">
+                    <div class="list-toolbar inventory-toolbar">
+                        <label class="list-search">
+                            <i class="ph ph-magnifying-glass" aria-hidden="true"></i>
+                            <input type="search" id="search-inv" aria-label="搜尋產編、儀器、型號或位置" placeholder="搜尋產編、儀器、型號或位置" oninput="app.renderInventory()">
+                        </label>
+                        <select id="filter-inv-status" aria-label="盤點狀態" onchange="app.setInvFilter(this.value)">
                                 <option value="All">全部狀態</option><option value="Pending">未盤點</option><option value="Checked">已盤點</option>
                             </select>
-                            <select id="filter-inv-location" aria-label="依實驗區域篩選財產" onchange="app.renderInventory()" style="width: 150px;">
+                        <select id="filter-inv-location" aria-label="依實驗區域篩選財產" onchange="app.renderInventory()">
                                 <option value="">所有區域</option>
                                 <option value="多腔體區">多腔體區</option>
                                 <option value="機房">機房</option>
@@ -248,28 +260,31 @@
                                 <option value="頂樓">頂樓</option>
                                 <option value="其他">其他</option>
                             </select>
-                            
-                            <div class="filter-group" id="inv-mode-toggle" style="margin-left: 10px; display: none;">
-                                <button type="button" class="btn-filter filter-chip" id="btn-inv-open" onclick="app.toggleInventoryMode('open')"><i class="ph ph-lock-open"></i> 開放</button>
-                                <button type="button" class="btn-filter filter-chip active" id="btn-inv-closed" onclick="app.toggleInventoryMode('closed')"><i class="ph ph-lock-key"></i> 關閉</button>
+                        <div class="list-actions admin-only">
+                            <div class="filter-group" id="inv-mode-toggle" role="group" aria-label="年度盤點開關" style="display: none;">
+                                <button type="button" class="btn-filter filter-chip" id="btn-inv-open" onclick="app.toggleInventoryMode('open')">開放盤點</button>
+                                <button type="button" class="btn-filter filter-chip" id="btn-inv-closed" aria-pressed="true" onclick="app.toggleInventoryMode('closed')">關閉盤點</button>
                             </div>
-                        </div>
-                        <div style="display:flex; gap:10px;">
                             <input type="file" id="excel-upload" aria-label="選擇財產清冊 Excel 檔案" accept=".xlsx, .xls" style="display: none;" onchange="app.previewExcel(event)">
                             <button onclick="document.getElementById('excel-upload').click()" class="btn btn-secondary admin-only"><i class="ph ph-upload-simple"></i> 匯入</button>
-                            <button onclick="app.exportInventoryExcel()" class="btn btn-secondary admin-only" style="color: var(--success); border-color: var(--success);"><i class="ph ph-download-simple"></i> 匯出清冊</button>
+                            <button onclick="app.exportInventoryExcel()" class="btn btn-secondary admin-only"><i class="ph ph-download-simple"></i> 匯出清冊</button>
                         </div>
                     </div>
-                    <div class="table-container">
-                        <table id="inv-table">
+                    <div class="list-results" id="inv-results" tabindex="-1">
+                        <div><span id="inv-result-count" role="status" aria-live="polite"></span>
+                            <button type="button" class="list-clear" hidden>清除篩選</button>
+                        </div>
+                    </div>
+                    <div class="table-container list-container">
+                        <table id="inv-table" class="list-table" aria-label="產編及年度盤點">
                             <thead>
                                 <tr>
-                                    <th style="width:80px; text-align:center; cursor:pointer;" onclick="app.sortInventory('Status')">狀態 ⇅</th>
-                                    <th class="inventory-desktop-only" onclick="app.sortInventory('Property_ID')" style="cursor:pointer; width:150px;">產編 ⇅</th>
-                                    <th onclick="app.sortInventory('Name')" style="cursor:pointer;">財物</th>
-                                    <th class="inventory-desktop-only" style="width:120px; cursor:pointer;" onclick="app.sortInventory('Location')">實驗區域 ⇅</th>
+                                    <th style="width:130px; text-align:center;" data-sort="Status">狀態</th>
+                                    <th class="inventory-desktop-only" data-sort="Property_ID" style="cursor:pointer; width:150px;">產編</th>
+                                    <th data-sort="Name" style="cursor:pointer;">財物</th>
+                                    <th class="inventory-desktop-only" style="width:120px; cursor:pointer;" data-sort="Location">實驗區域</th>
                                     <th class="inventory-desktop-only" style="width:200px;">細項位置</th>
-                                    <th style="width:110px; text-align:center;">操作</th>
+                                    <th style="width:144px; text-align:center;">操作</th>
                                 </tr>
                             </thead>
                             <tbody id="inv-tbody"></tbody>
@@ -317,7 +332,7 @@
                 </section>
 
                 <!-- ======= 公告與行事 ======= -->
-                <section id="page-routine" class="page-section">
+                <section id="page-routine" class="page-section list-page">
                     <div id="routine-content">
                         <div style="text-align:center; padding:40px; color:var(--text-muted);">
                             <i class="ph ph-calendar-dots" style="font-size:2.5rem; display:block; margin-bottom:10px;"></i>
@@ -598,9 +613,12 @@
                 <input type="hidden" id="Txn_ID">
                 <div class="form-group"><label>日期</label><input type="date" id="Acc_Date"></div>
                 <div class="form-group"><label>類型</label><select id="Acc_Type" onchange="app.handleAccTypeChange()"><option value="School">報帳 (School)</option><option value="Lab">內帳 (Lab)</option><option value="Income">老師匯入 (Income)</option><option value="Withdraw">提款 (Withdraw)</option></select></div>
-                <details id="invoice-assets" class="asset-results">
+                <details id="invoice-assets" class="asset-results" ontoggle="app.updateInvoiceLookup()">
                     <summary>查維修產編與登記名稱</summary>
-                    <input type="search" id="invoice-query" aria-label="查維修產編" placeholder="輸入儀器俗稱、登記名稱或產編" oninput="app.renderInvoiceAssets()">
+                    <label class="list-search">
+                        <i class="ph ph-magnifying-glass" aria-hidden="true"></i>
+                        <input type="search" id="invoice-query" aria-label="查維修產編" placeholder="儀器、登記名稱、產編或型號" oninput="app.updateInvoiceLookup()">
+                    </label>
                     <div aria-live="polite"></div>
                 </details>
                 <div class="form-group"><label>項目名稱</label><input type="text" id="Acc_Description"></div>
