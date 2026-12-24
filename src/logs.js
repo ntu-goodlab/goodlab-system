@@ -7,7 +7,8 @@ import { useLabels, equipmentState } from './equipment-state.js';
 import { db, doc, runTransaction } from './firebase.js';
 import { LOCATIONS_WITH_OTHER } from './constants.js';
 import { UI } from '../shared.js';
-import { generateId, formatDateForInput, escapeHtml } from './utils.js';
+import { generateId, escapeHtml, taipeiDay } from './utils.js';
+import { clearList, filterButtons, pagedRows } from './record-list.js';
 import { fillInstrumentSelect } from './ui.js';
 
 export const logsModule = {
@@ -22,14 +23,7 @@ export const logsModule = {
 
     // === 篩選器 UI 更新 ===
     updateFilterUI: function() {
-        document.querySelectorAll('#page-logs .filter-chip').forEach(btn => {
-            btn.setAttribute('aria-pressed', String(btn.dataset.val === this.logFilterStatus));
-            if (btn.dataset.val === this.logFilterStatus) {
-                btn.classList.add('active');
-            } else {
-                btn.classList.remove('active');
-            }
-        });
+        filterButtons('#page-logs .filter-chip', this.logFilterStatus);
     },
 
     // === 維修紀錄排序 ===
@@ -50,20 +44,21 @@ export const logsModule = {
 
         // 維修紀錄僅提供管理員與已登入成員查看。
         if (!['Admin', 'User'].includes(this.currentRole)) {
+            clearList('log');
             tbody.innerHTML = this.guestGuardHtml;
             return;
         }
-        if (this.realtimeLoadState?.logs === 'loading') {
-            tbody.innerHTML = '<tr><td colspan="10">正在載入維修紀錄…</td></tr>';
-            const count = document.getElementById('log-result-count');
-            if (count) count.textContent = '';
+        const status = this.realtimeLoadState.logs;
+        if (status !== 'loaded') {
+            clearList('log', status === 'error' ? '維修紀錄讀取失敗，請在上方重試。' : '載入維修紀錄中…');
+            tbody.replaceChildren();
             return;
         }
         const searchEl = document.getElementById('search-log');
         const term = searchEl ? searchEl.value.trim().toLowerCase() : '';
         const statusFilter = this.logFilterStatus;
         const isAdmin = this.currentRole === 'Admin';
-        // [Phase 2] 移除對不存在的 #filter-log-location 的死參照
+        const words = term.split(/\s+/);
 
         let filtered = this.data.logs.filter(log => {
             const inst = this.data.instruments.find(i => i.Instrument_ID === log.Instrument_ID);
@@ -75,9 +70,10 @@ export const logsModule = {
                 instName,
                 log.Instrument_ID,
                 log.Log_ID,
+                taipeiDay(log.Date_Reported),
                 ownerName
             ].filter(Boolean).join(' ').toLowerCase();
-            const matchText = text.includes(term);
+            const matchText = words.every(word => text.includes(word));
             const matchStatus = statusFilter === 'All' ? true : log.Status === statusFilter;
             
             return matchText && matchStatus;
@@ -91,18 +87,27 @@ export const logsModule = {
             let valB = b[sortKey] || '';
             
             if (sortKey === 'Date_Reported') {
-                return (new Date(valA) - new Date(valB)) * dir;
+                return taipeiDay(valA).localeCompare(taipeiDay(valB)) * dir
+                    || String(b.Log_ID || '').localeCompare(String(a.Log_ID || ''));
             }
             return valA > valB ? dir : (valA < valB ? -dir : 0);
         });
 
-        const countEl = document.getElementById('log-result-count');
-        if (countEl) countEl.textContent = `${{ All: '全部', Open: '待處理', Closed: '已結案' }[statusFilter] || '全部'} · ${filtered.length} 筆${term ? '搜尋結果' : '紀錄'}`;
+        const page = pagedRows('log', filtered, {
+            query: [term, statusFilter, sortKey, dir],
+            label: { All: '全部紀錄', Open: '待處理', Closed: '已結案' }[statusFilter],
+            clear: (term || statusFilter !== 'All') && (() => {
+                searchEl.value = '';
+                this.setLogFilter('All');
+            }),
+            cached: this.listCache?.logs,
+            render: () => this.renderLogs()
+        });
         const actionId = row => escapeHtml(JSON.stringify(String(row.Log_ID || row.id || '')));
 
         UI.renderTable({
             containerId: 'log-tbody',
-            data: filtered,
+            data: page,
             columns: [
                 { 
                     className: 'log-status-cell',
@@ -118,7 +123,7 @@ export const logsModule = {
                 },
                 { className: 'log-urgency-cell', render: row => row.Urgency >= 4
                     ? '<span class="log-urgency is-high"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 20 20" fill="currentColor"><path d="M3 18V2h14l-3 5 3 5H5v6Z"/></svg>急件</span>' : '<span class="log-urgency">一般</span>' },
-                { className: 'log-report-cell', render: row => `<span class="log-report-date">${escapeHtml(row.Date_Reported ? row.Date_Reported.split('T')[0].split(' ')[0] : '—')}</span><span class="log-reporter">${escapeHtml(this.getMemberName(row.Owner_ID || row.Reporter_ID || row.Reporter))}</span>` },
+                { className: 'log-report-cell', render: row => `<span class="log-report-date">${escapeHtml(taipeiDay(row.Date_Reported) || '—')}</span><span class="log-reporter">${escapeHtml(this.getMemberName(row.Owner_ID || row.Reporter_ID || row.Reporter))}</span>` },
                 { className: 'log-instrument-cell', render: row => {
                     const inst = this.data.instruments.find(i => i.Instrument_ID === row.Instrument_ID);
                     return escapeHtml(inst ? inst.Name : (row.Instrument_ID || '未指定儀器'));
@@ -181,8 +186,8 @@ export const logsModule = {
             document.getElementById('Log_ID').value = data.Log_ID || data.id || '';
             document.getElementById('Problem_Desc').value = data.Problem_Desc || '';
             document.getElementById('Solution').value = data.Solution || '';
-            document.getElementById('Date_Reported').value = this.formatDateForInput(data.Date_Reported);
-            document.getElementById('Date_Resolved').value = this.formatDateForInput(data.Date_Resolved);
+            document.getElementById('Date_Reported').value = taipeiDay(data.Date_Reported);
+            document.getElementById('Date_Resolved').value = taipeiDay(data.Date_Resolved);
             
             // 下拉選單填值 (回報人)
             const ownerSelect = document.getElementById('Owner_ID');
@@ -260,7 +265,7 @@ export const logsModule = {
             ['儀器', instrument?.Name || record.Instrument_ID || '未指定'],
             ['狀態', record.Status === 'Closed' ? '已結案' : '待處理'],
             ['優先程度', record.Urgency >= 4 ? '急件' : '一般'],
-            ['回報日期', record.Date_Reported || '未填寫'],
+            ['回報日期', taipeiDay(record.Date_Reported) || '未填寫'],
             ['問題描述', record.Problem_Desc || '未填寫'],
             ['處理方式', record.Solution || '尚未填寫處理方式'],
             ...(instrument ? [
@@ -269,11 +274,11 @@ export const logsModule = {
                 ['目前設備狀態', equipmentState(instrument, this.data.logs, this.activeLogScope !== 'Closed' && this.realtimeLoadState.logs === 'loaded')]
             ] : []),
             ['回報人', this.getMemberName(record.Owner_ID || record.Reporter_ID || record.Reporter) || '未指定'],
-            ['結案日期', record.Date_Resolved || (record.Status === 'Closed' ? '未填日期' : '尚未結案')]
+            ['結案日期', taipeiDay(record.Date_Resolved) || (record.Status === 'Closed' ? '未填日期' : '尚未結案')]
         ];
         modal.innerHTML = `<div class="modal-content record-details-dialog"><div class="modal-header"><h3>維修紀錄</h3><button type="button" class="close" aria-label="關閉維修紀錄" onclick="app.closeModal('log-details-modal')">&times;</button></div><div class="modal-body"><p class="form-help">發現異常請先停止使用，將問題描述及發生時間傳給設備負責人或管理員，由管理員登錄。</p><dl class="record-details">${rows.map(([label, value]) => `<div><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}</dl></div><div class="modal-footer"><button type="button" class="btn btn-secondary" onclick="app.closeModal('log-details-modal')">關閉</button><button type="button" class="btn btn-primary" data-copy-report>複製故障描述</button></div></div>`;
         modal.querySelector('[data-copy-report]').onclick = async () => {
-            const message = [instrument?.Name || record.Instrument_ID, record.Problem_Desc, record.Date_Reported].filter(Boolean).join(' · ');
+            const message = [instrument?.Name || record.Instrument_ID, record.Problem_Desc, taipeiDay(record.Date_Reported)].filter(Boolean).join(' · ');
             try { await navigator.clipboard.writeText(message); this.showNotification('已複製，請補充發生時間後傳給負責人。','success'); }
             catch { prompt('請手動複製故障描述', message); }
         };

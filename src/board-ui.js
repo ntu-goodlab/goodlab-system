@@ -15,10 +15,10 @@ export function isPublished(id) {
 }
 
 const icon = name => `<i class="ph ph-${name}" aria-hidden="true"></i>`;
-function editButton(type, id, name) {
+function editButton(type, id, name, archive = false) {
     const action = {行事: 'openRoutineEditModal(this.dataset.id)', 公告: 'editOverviewNotice(this.dataset.id)', Meeting:'editMeetingInfo()'}[type];
     const label = esc(`編輯${type} · ${name || ''}`);
-    return `<button type="button" class="board-edit" data-id="${esc(id)}" aria-label="${label}" title="${label}" onclick="app.${action}">${icon('pencil-simple')}</button>`;
+    return `<button type="button" class="${archive ? 'btn btn-sm btn-secondary' : 'board-edit'}" data-id="${esc(id)}" aria-label="${label}" title="${label}" onclick="app.${action}">${archive ? '編輯' : icon('pencil-simple')}</button>`;
 }
 
 function link(url, label) {
@@ -31,7 +31,8 @@ function marker(date, meeting, today) {
     if (!date) return `<span class="board-icon">${icon(meeting ? 'calendar-dots' : 'megaphone')}</span>`;
     const d = new Date(date + 'T00:00:00Z');
     const weekday = date === today ? '今天' : '週' + '日一二三四五六'[d.getUTCDay()];
-    return `<time datetime="${date}" aria-label="${date} ${weekday}"><b>${d.getUTCMonth()+1}/${d.getUTCDate()}</b>${weekday}</time>`;
+    const context = date.slice(0, 4) === today.slice(0, 4) ? weekday : date.slice(0, 4);
+    return `<time datetime="${date}" aria-label="${date} ${weekday}"><b>${d.getUTCMonth()+1}/${d.getUTCDate()}</b>${context}</time>`;
 }
 
 function renderEntry({ routine, meeting, notices, date }, admin, today) {
@@ -94,11 +95,12 @@ export function renderArchive(data, states) {
     if (!archive.some(row => row.meeting)) archive.unshift({ item: { _id:'meeting', title:'本學期 Meeting' }, meeting:true, status:'尚未設定' });
     archive.sort((a,b) => Number(b.meeting) - Number(a.meeting)
         || String(b.item.updated_at || '').localeCompare(String(a.item.updated_at || '')));
-    return `<div class="overview-panel board">${archive.map(({item, meeting, date, status}) =>
+    return `<div class="list-results"><span role="status">共 ${archive.length} 筆（含固定 Meeting）</span></div>
+        <div class="overview-panel board">${archive.map(({item, meeting, date, status}) =>
         `<article class="board-entry">
             <span class="board-icon">${icon(meeting ? 'calendar-dots' : 'megaphone')}</span>
             <div class="board-copy"><strong>${esc(item.title)}</strong>
                 <p>${status}${date ? ' · ' + esc(date) : ''}${item.routine_id ? ' · 沿用行事日期' : ''}${item.expires_on && item.expires_on !== date ? ' · 顯示至 ' + esc(item.expires_on) : ''}</p>
-            </div>${editButton(meeting ? 'Meeting' : '公告', item._id, item.title)}
+            </div>${editButton(meeting ? 'Meeting' : '公告', item._id, item.title, true)}
         </article>`).join('')}</div>`;
 }

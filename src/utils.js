@@ -27,6 +27,23 @@ export function escapeHtml(value) {
     })[character]);
 }
 
+// Date-only fields keep their calendar day. Legacy spreadsheets also contain UTC instants.
+export function taipeiDay(value) {
+    if (!value || value === '-') return '';
+    const raw = typeof value === 'string' ? value.trim().replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3') : '';
+    const local = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?$/.exec(raw);
+    if (local) {
+        const key = [local[1], local[2].padStart(2, '0'), local[3].padStart(2, '0')].join('-');
+        const midnight = new Date(key + 'T00:00:00Z');
+        return Number.isFinite(+midnight) && midnight.toISOString().startsWith(key) ? key : '';
+    }
+    // Ignore partial dates such as "07-01" that Date.parse would assign to 2001.
+    if (typeof value === 'string' && !/\b\d{4}(?!\d)/.test(raw)) return '';
+    const date = new Date(typeof value.toDate === 'function' ? value.toDate() : value);
+    const shifted = new Date(+date + 8 * 3600000);
+    return Number.isFinite(+shifted) ? shifted.toISOString().slice(0, 10) : '';
+}
+
 // 日期格式化（YYYY-MM-DD），已修正時區偏移
 export function formatDateForInput(dateStr) {
     if (!dateStr || dateStr === "-") return "";

@@ -8,6 +8,7 @@ import { loadSpreadsheet } from './spreadsheets.js';
 import { db, doc, updateDoc, runTransaction } from './firebase.js';
 import { LOCATIONS } from './constants.js';
 import { UI } from '../shared.js';
+import { resultCount } from './record-list.js';
 import { generateId, escapeHtml } from './utils.js';
 import { parseInventoryRows } from './inventory-import.js';
 import { writeInventoryImportChunk } from './inventory-import-access.js';
@@ -18,10 +19,7 @@ export const inventoryModule = {
 
     setInvFilter: function(status) {
         this.invFilterStatus = status;
-        document.querySelectorAll('.filter-chip[data-inv-val]').forEach(btn => {
-            if (btn.dataset.invVal === status) btn.classList.add('active');
-            else btn.classList.remove('active');
-        });
+        document.getElementById('filter-inv-status').value = status;
         this.renderInventory();
     },
 
@@ -114,26 +112,6 @@ export const inventoryModule = {
             btn.disabled = false;
         }
     },
-    // ================= 產編排序 =================
-
-    sortInventory: function(key) {
-        if (this.invSortState.key === key) {
-            this.invSortState.direction = this.invSortState.direction === 'asc' ? 'desc' : 'asc';
-        } else {
-            this.invSortState.key = key;
-            this.invSortState.direction = 'asc';
-        }
-        
-        const dir = this.invSortState.direction === 'asc' ? 1 : -1;
-        this.data.inventory.sort((a, b) => {
-            let valA = a[key] || '';
-            let valB = b[key] || '';
-            // 針對 Status 與 Location 的字串比對
-            return valA.localeCompare(valB, 'zh-Hant') * dir;
-        });
-        
-        this.renderInventory();
-    },
 
     // ================= 權限檢查 =================
 
@@ -202,8 +180,8 @@ export const inventoryModule = {
             this.showNotification("操作失敗: " + e.message, "error");
         } finally {
             this.resetRunning = false;
-            if (btnOpen) { btnOpen.innerHTML = '<i class="ph ph-lock-open"></i> 開放'; btnOpen.disabled = false; }
-            if (btnClosed) { btnClosed.innerHTML = '<i class="ph ph-lock-key"></i> 關閉'; btnClosed.disabled = false; }
+            if (btnOpen) { btnOpen.textContent = '開放盤點'; btnOpen.disabled = false; }
+            if (btnClosed) { btnClosed.textContent = '關閉盤點'; btnClosed.disabled = false; }
             this.renderInventory();
         }
     },
@@ -214,7 +192,8 @@ export const inventoryModule = {
         const tbody = document.getElementById('inv-tbody');
         if (!tbody) return;
 
-        if (this.currentRole === 'Guest') {
+        if (!['Admin', 'User'].includes(this.currentRole)) {
+            resultCount('inv', '');
             tbody.innerHTML = this.guestGuardHtml;
             return;
         }
@@ -235,7 +214,9 @@ export const inventoryModule = {
                 const btnOpen = document.getElementById('btn-inv-open');
                 const btnClosed = document.getElementById('btn-inv-closed');
                 if (btnOpen && btnClosed) {
-                    if (!this.resetRunning) btnOpen.innerText = settingsDoc?.resetId ? '繼續重設' : '開放';
+                    if (!this.resetRunning) btnOpen.innerText = settingsDoc?.resetId ? '繼續重設' : '開放盤點';
+                    btnOpen.setAttribute('aria-pressed', String(isInventoryOpen));
+                    btnClosed.setAttribute('aria-pressed', String(!isInventoryOpen));
                     if (isInventoryOpen) {
                         btnOpen.classList.add('active-success');
                         btnClosed.classList.remove('active-danger');
@@ -265,6 +246,15 @@ export const inventoryModule = {
             return matchText && matchStatus && matchLoc;
         });
 
+        const state = this.realtimeLoadState.inventory;
+        const label = state === 'error' ? '產編讀取失敗，請在上方重試。' : state === 'loading' ? '載入產編中…'
+            : `共 ${filtered.length} 筆 · 已盤點 ${filtered.filter(item => item.Status === 'Checked').length} 筆`;
+        resultCount('inv', label, (term || locFilter || statusFilter !== 'All') && (() => {
+            document.getElementById('search-inv').value = '';
+            document.getElementById('filter-inv-location').value = '';
+            this.setInvFilter('All');
+        }));
+
         const sortKey = this.invSortState.key;
         const dir = this.invSortState.direction === 'asc' ? 1 : -1;
         filtered.sort((a, b) => {
@@ -278,10 +268,9 @@ export const inventoryModule = {
             data: filtered,
             columns: [
                 { 
-                    width: '80px', align: 'center', 
+                    width: '130px', align: 'center',
                     render: row => {
                         const isChecked = row.Status === 'Checked';
-                        const color = isChecked ? 'var(--success)' : 'var(--danger)';
                         const titleText = isChecked ? '已盤點' : '未盤點';
                         
                         let checkerName = '';
@@ -302,13 +291,13 @@ export const inventoryModule = {
                     render: row => {
                         const linkedInst = links.get(row.Property_ID)?.[0];
                         let html = `<div class="inventory-item-name">${escapeHtml(row.Name || '未命名')}</div>`;
-                        html += `<div class="inventory-mobile-meta"><span><i class="ph ph-tag" aria-hidden="true"></i>${escapeHtml(row.Property_ID)}</span><span><i class="ph ph-map-pin" aria-hidden="true"></i>${escapeHtml(row.Location || '未填區域')}</span></div>`;
+                        html += `<div class="inventory-mobile-meta"><span><i class="ph ph-tag" aria-hidden="true"></i>${escapeHtml(row.Property_ID)}</span><span><i class="ph ph-map-pin" aria-hidden="true"></i>${escapeHtml(row.Location || '未填區域')}${row.Personal_Remark ? ' · ' + escapeHtml(row.Personal_Remark) : ''}</span></div>`;
                         if (row.Brand || row.Model) html += `<div class="inventory-item-model">${escapeHtml(row.Brand || '')} ${escapeHtml(row.Model || '')}</div>`;
                         for (const inst of links.get(row.Property_ID) || []) {
                             html += this.instrumentJump(inst);
                         }
                         if (!linkedInst) html += '<small class="asset-missing">尚未關聯儀器</small>';
-                        if (canEdit) html += `<div class="inventory-mobile-actions"><button type="button" class="btn btn-sm btn-secondary" onclick="event.stopPropagation(); app.openInvLocationModal('${row.Property_ID}')"><i class="ph ph-map-pin" aria-hidden="true"></i>區域</button><button type="button" class="btn btn-sm btn-secondary" onclick="event.stopPropagation(); app.openInvRemarkModal('${row.Property_ID}')"><i class="ph ph-note-pencil" aria-hidden="true"></i>細項位置</button></div>`;
+                        if (canEdit) html += `<div class="inventory-mobile-actions"><button type="button" class="btn btn-sm btn-secondary" data-id="${escapeHtml(row.Property_ID)}" onclick="event.stopPropagation(); app.openInvLocationModal(this.dataset.id)"><i class="ph ph-map-pin" aria-hidden="true"></i>區域</button><button type="button" class="btn btn-sm btn-secondary" data-id="${escapeHtml(row.Property_ID)}" onclick="event.stopPropagation(); app.openInvRemarkModal(this.dataset.id)"><i class="ph ph-note-pencil" aria-hidden="true"></i>細項位置</button></div>`;
                         return html;
                     }
                 },
@@ -317,7 +306,7 @@ export const inventoryModule = {
                     className: 'inventory-desktop-only',
                     render: row => {
                         return `<div style="${canEdit ? 'cursor:pointer;' : 'cursor:default; opacity:0.6;'} display:flex; justify-content:space-between; align-items:center;" 
-                                     onclick="${canEdit ? `event.stopPropagation(); app.openInvLocationModal('${row.Property_ID}')` : 'event.stopPropagation();'}" 
+                                     data-id="${escapeHtml(row.Property_ID)}" onclick="${canEdit ? 'app.openInvLocationModal(this.dataset.id)' : ''}"
                                      title="${canEdit ? '點擊編輯區域' : '已鎖定'}">
                                     <span>${escapeHtml(row.Location || '-')}</span>
                                     ${canEdit ? '<i class="ph ph-pencil-simple" style="color: var(--primary); opacity: 0.3;"></i>' : ''}
@@ -332,7 +321,7 @@ export const inventoryModule = {
                             ? escapeHtml(row.Personal_Remark)
                             : `<span style="color:#aaa; font-style:italic;">${canEdit ? '點擊編輯...' : '-'}</span>`;
                         return `<div style="${canEdit ? 'cursor:pointer;' : 'cursor:default; opacity:0.6;'} display:flex; justify-content:space-between; align-items:center;" 
-                                    onclick="${canEdit ? `event.stopPropagation(); app.openInvRemarkModal('${row.Property_ID}')` : 'event.stopPropagation();'}" 
+                                    data-id="${escapeHtml(row.Property_ID)}" onclick="${canEdit ? 'app.openInvRemarkModal(this.dataset.id)' : ''}"
                                     title="${canEdit ? '點擊編輯細項位置' : '已鎖定'}">
                                     <span>${text}</span>
                                     ${canEdit ? '<i class="ph ph-pencil-simple" style="color: var(--primary); opacity: 0.6;"></i>' : ''}
@@ -340,7 +329,7 @@ export const inventoryModule = {
                     }
                 },
                 { 
-                    width: '110px', align: 'center', 
+                    width: '144px', align: 'center',
                     render: row => {
                         const related = links.get(row.Property_ID) || [];
                         const prop = escapeHtml(row.Property_ID);
@@ -352,7 +341,7 @@ export const inventoryModule = {
                     }
                 }
             ],
-            emptyMessage: "目前沒有盤點資料！",
+            emptyMessage: term || locFilter || statusFilter !== 'All' ? '查無符合條件的產編' : '目前沒有盤點資料',
             onRowClick: null
         });
         tbody.querySelectorAll('[data-prop-id][data-inv-status]').forEach(button => {
@@ -470,7 +459,7 @@ export const inventoryModule = {
     // ================= 產編詳細資訊 Modal (唯讀，大家都能點) =================
 
     instrumentJump(inst) {
-        return `<button class="asset-jump" data-id="${escapeHtml(inst.Instrument_ID)}" onclick="event.stopPropagation();app.showInstrument(this.dataset.id)">${escapeHtml(inst.Name)} · ${escapeHtml(inst.Instrument_ID)} →</button>`;
+        return `<button class="asset-jump" data-id="${escapeHtml(inst.Instrument_ID)}" onclick="event.stopPropagation();app.showInstrument(this.dataset.id)">${escapeHtml(inst.Name)} · ${escapeHtml(inst.Instrument_ID)} <i class="ph ph-arrow-right" aria-hidden="true"></i></button>`;
     },
 
     showInstrument(id) {
